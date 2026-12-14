@@ -71,7 +71,7 @@ def icon(full_bleed=False, scale=1.0):
           '<rect width="512" height="512" rx="112" fill="url(#bg)"/>')
     s = scale; t = 256 * (1 - s)
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs><radialGradient id="bg" cx=".5" cy=".3" r=".85"><stop offset="0" stop-color="#E11B22"/><stop offset=".6" stop-color="#B8141A"/><stop offset="1" stop-color="#7A0D11"/></radialGradient>
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4F7FE6"/><stop offset=".55" stop-color="#7A5BE0"/><stop offset="1" stop-color="#C2367F"/></linearGradient>
   <radialGradient id="sun" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#FEC017" stop-opacity=".45"/><stop offset="1" stop-color="#FEC017" stop-opacity="0"/></radialGradient></defs>
   {bg}
   <g transform="translate({t},{t}) scale({s})">

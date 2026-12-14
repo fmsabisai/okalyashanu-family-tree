@@ -24,7 +24,7 @@ const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Windhoek'
 
 const S = {
   persons: new Map(), kids: new Map(), depth: new Map(), rootId: null,
-  expanded: new Set(), selected: null, pos: new Map(), firstRender: true, view: 'tree',
+  cur: null, sel: null, tab: 'grid', firstRender: true, view: 'tree',
   user: null, email: null, isAdmin: false, myPersonId: null, helps: [], myClaim: null, ownerReady: false,
   thumbs: new Map(), fullPhotos: new Map(),
   members: [], annParts: {}, ann: new Map(), myReports: [], myHelpReqs: [],
@@ -89,15 +89,15 @@ setTimeout(hideSplash, 8000);
 /* ================= settings ================= */
 const SCALES = [0.9, 1, 1.2, 1.45, 1.7];
 function saveSettings() { localStorage.setItem('ft-settings', JSON.stringify(S.settings)); }
-function setTopVar() { document.documentElement.style.setProperty('--top', document.querySelector('.masthead').offsetHeight + 'px'); }
+function setTopVar() {}
 addEventListener('resize', setTopVar);
 function applySettings(rerender = true) {
   document.documentElement.style.setProperty('--scale', S.settings.scale);
   document.documentElement.classList.toggle('hc', !!S.settings.hc);
   $('#contrast').setAttribute('aria-pressed', String(!!S.settings.hc));
-  document.querySelector('meta[name=theme-color]').content = S.settings.hc ? '#000000' : '#B8141A';
+  document.querySelector('meta[name=theme-color]').content = S.settings.hc ? '#000000' : '#6a7fe6';
   setTopVar();
-  if (rerender && S.rootId) { gNodes.selectAll('*').remove(); gLinks.selectAll('*').remove(); S.pos.clear(); update(null, false); }
+  if (rerender) renderBranch();
 }
 function bumpScale(d) {
   const i = SCALES.indexOf(+S.settings.scale);
@@ -108,186 +108,135 @@ $('#text-inc').onclick = () => bumpScale(1);
 $('#text-dec').onclick = () => bumpScale(-1);
 $('#contrast').onclick = () => { S.settings.hc = !S.settings.hc; saveSettings(); applySettings(); toast(S.settings.hc ? 'High contrast on' : 'High contrast off'); };
 
-/* ================= D3 tree ================= */
-const svg = d3.select('#tree');
-const defs = svg.append('defs');
-const cardClip = defs.append('clipPath').attr('id', 'cardClip').append('rect');
-const avClip = defs.append('clipPath').attr('id', 'avClip').append('circle');
-const gRoot = svg.append('g');
-const gLinks = gRoot.append('g');
-const gNodes = gRoot.append('g');
-const gFx = gRoot.append('g');
-const zoom = d3.zoom().scaleExtent([0.15, 2.5]).on('zoom', e => gRoot.attr('transform', e.transform));
-svg.call(zoom).on('dblclick.zoom', null);
-
-function dims() { const s = +S.settings.scale; const W = 300 * s, H = 82 * s; return { s, W, H, gapY: H + 24 * s, gapX: W + 110 * s, R: 26 * s }; }
-function splitName(name, max) {
-  if (name.length <= max) return [name];
-  const words = name.split(' '); let a = '';
-  for (const w of words) { if ((a + ' ' + w).trim().length > max) break; a = (a + ' ' + w).trim(); }
-  if (!a) a = name.slice(0, max);
-  let b = name.slice(a.length).trim(); if (b.length > max) b = b.slice(0, max - 1) + '…';
-  return [a, b];
+/* ================= branches (tiles + outline) ================= */
+const PAL = [['#6a4fd6', '#4466d8'], ['#a8276a', '#c4407f'], ['#3d6a88', '#4d7a96'], ['#1a6fbf', '#2a6fc0']];
+const ORB = ['#fbd3f2,#7d9cff,#3a5bd9,#c5b8ff', '#ffd1c1,#d9478f,#7a1446,#ffb3d1', '#d7eef5,#5c7f94,#2e4757,#a6c5d4', '#e8fbff,#3aa7d9,#9ee3f0,#1f78b4'];
+const LEAF = '<svg viewBox="0 0 24 24" fill="#fff"><path d="M17 3C9 3 4 8 4 15c0 2 .5 4 1.5 5.5C7 14 11 11 15 10c-3 2-6 5-7.5 10C17 19 21 13 17 3z"/></svg>';
+const sibIdx = id => { const p = P(id)?.parentId; return p ? Math.max(0, childIds(p).indexOf(id)) : 0; };
+const orbBg = i => { const c = ORB[i % 4].split(','); return `radial-gradient(circle at 30% 25%,${c[0]} 0 12%,transparent 40%),conic-gradient(from ${i * 47}deg,${c[1]},${c[2]},${c[3]},${c[1]})`; };
+const genOf = id => (S.depth.get(id) || 0) + 1;
+function metaOf(id) {
+  const p = P(id), k = childIds(id).length, d = descendantsCount(id);
+  if (p.deceased) return `In loving memory${p.deathDate ? ' · † ' + fmtDate(p.deathDate) : ''} · Generation ${genOf(id)}`;
+  return `Generation ${genOf(id)} · ${k ? plural(k, 'child') : 'no children'}${d > k ? ' · ' + d + ' descendants' : ''}`;
 }
-const linkPath = (sx, sy, tx, ty) => { const mx = (sx + tx) / 2; return `M${sx},${sy}C${mx},${sy} ${mx},${ty} ${tx},${ty}`; };
+function faceHTML(id) { const t = canSeePhotos() ? thumbOf(id) : null; return t ? `<img src="${t}" alt="">` : esc(initials(P(id).name)); }
+let tileIds = [], outlineIds = [];
+const searchQ = () => { const q = $('#q').value.trim().toLowerCase(); return q.length >= 2 ? q : ''; };
 
-function update(sourceId, animate = true) {
+function renderBranch() {
   if (!S.rootId) return;
-  const { s, W, H, gapY, gapX, R } = dims();
-  cardClip.attr('x', 0).attr('y', -H / 2).attr('width', W).attr('height', H).attr('rx', 18 * s);
-  avClip.attr('cx', 46 * s).attr('cy', 0).attr('r', R);
-  const dur = animate && !reduceMotion ? 550 : 0;
-  const root = d3.hierarchy(S.rootId, id => (S.expanded.has(id) ? childIds(id) : null));
-  d3.tree().nodeSize([gapY, gapX]).separation((a, b) => (a.parent === b.parent ? 1 : 1.25))(root);
-  const nodes = root.descendants(), links = root.links();
-  const newPos = new Map(nodes.map(d => [d.data, { x: d.x, y: d.y }]));
-  const src = sourceId && (newPos.get(sourceId) || S.pos.get(sourceId));
-  const srcOld = sourceId && (S.pos.get(sourceId) || newPos.get(sourceId));
-  const hiSet = new Set(S.selected ? [...ancestors(S.selected), S.selected] : []);
-
-  const link = gLinks.selectAll('path.link').data(links, d => d.target.data);
-  const linkEnter = link.enter().append('path').attr('class', 'link')
-    .attr('d', d => { const o = S.pos.get(d.source.data) || srcOld || { x: d.source.x, y: d.source.y }; return linkPath(o.y + W, o.x, o.y + W, o.x); });
-  link.merge(linkEnter).classed('hi', d => hiSet.has(d.target.data))
-    .transition().duration(dur).ease(d3.easeCubicOut)
-    .attr('d', d => linkPath(d.source.y + W + R * 0.9, d.source.x, d.target.y, d.target.x));
-  link.exit().transition().duration(dur).ease(d3.easeCubicIn)
-    .attr('d', () => { const o = src || { x: 0, y: 0 }; return linkPath(o.y + W, o.x, o.y + W, o.x); }).remove();
-
-  const node = gNodes.selectAll('g.node').data(nodes, d => d.data);
-  const enter = node.enter().append('g').attr('class', 'node').attr('tabindex', 0).attr('role', 'button')
-    .attr('transform', d => { const o = (d.parent && S.pos.get(d.parent.data)) || srcOld || { x: d.x, y: d.y }; return `translate(${o.y},${o.x}) scale(.3)`; })
-    .attr('opacity', 0)
-    .on('click', (e, d) => onNodeActivate(d.data, e))
-    .on('keydown', (e, d) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNodeActivate(d.data, e); } });
-  enter.append('rect').attr('class', 'sel-glow');
-  enter.append('rect').attr('class', 'focus-halo');
-  enter.append('rect').attr('class', 'card');
-  enter.append('rect').attr('class', 'band');
-  enter.append('g').attr('class', 'ribbon').attr('clip-path', 'url(#cardClip)').append('path');
-  enter.append('circle').attr('class', 'avatar-ring');
-  enter.append('circle').attr('class', 'avatar');
-  enter.append('text').attr('class', 'initials');
-  enter.append('image').attr('class', 'photo').attr('clip-path', 'url(#avClip)').attr('preserveAspectRatio', 'xMidYMid slice');
-  enter.append('text').attr('class', 'name');
-  enter.append('text').attr('class', 'sub');
-  for (const [cls, txt] of [['tag-mem', '† IN MEMORY'], ['tag-me', 'YOU'], ['tag-help', 'HELPING']]) {
-    const t = enter.append('g').attr('class', `tag ${cls}`); t.append('rect'); t.append('text').text(txt);
-  }
-  const badge = enter.append('g').attr('class', 'kids-badge'); badge.append('circle'); badge.append('text');
-  enter.append('title');
-
-  const all = node.merge(enter);
-  all.each(function (d) {
-    const id = d.data, p = P(id), g = d3.select(this);
-    const gen = S.depth.get(id) || 0, c = genColor(gen), dead = !!p.deceased;
-    const kids = childIds(id).length, open = S.expanded.has(id) && kids > 0;
-    const me = S.myPersonId === id, helping = S.helps.includes(id);
-    const lines = splitName((dead ? '† ' : '') + p.name, 18);
-    const thumb = canSeePhotos() ? thumbOf(id) : null;
-    g.attr('style', `--c:${c}`)
-      .classed('open', open).classed('selected', S.selected === id).classed('me', me).classed('helping', helping).classed('deceased', dead)
-      .attr('aria-label', `${p.name}.${dead ? ' Deceased, in loving memory' + (p.deathDate ? ', passed away ' + fmtDate(p.deathDate) : '') + '.' : ''} Generation ${gen + 1}. ${kids ? plural(kids, 'child') + (open ? ', shown' : ', hidden') : 'No children recorded'}.${me ? ' This is you.' : ''}${helping ? ' You are helping this person.' : ''}`)
-      .attr('aria-expanded', kids ? String(open) : null);
-    g.select('.card').attr('x', 0).attr('y', -H / 2).attr('width', W).attr('height', H).attr('rx', 18 * s);
-    g.select('.sel-glow').attr('x', -6 * s).attr('y', -H / 2 - 6 * s).attr('width', W + 12 * s).attr('height', H + 12 * s).attr('rx', 22 * s);
-    g.select('.focus-halo').attr('x', -9 * s).attr('y', -H / 2 - 9 * s).attr('width', W + 18 * s).attr('height', H + 18 * s).attr('rx', 25 * s);
-    g.select('.band').attr('x', 0).attr('y', -H / 2).attr('width', 8 * s).attr('height', H).attr('rx', 4 * s);
-    g.select('.ribbon path').attr('d', `M0,${-H / 2 + 26 * s} L${26 * s},${-H / 2} L${44 * s},${-H / 2} L0,${-H / 2 + 44 * s} Z`);
-    g.select('.avatar-ring').attr('cx', 46 * s).attr('cy', 0).attr('r', R + 6 * s);
-    g.select('.avatar').attr('cx', 46 * s).attr('cy', 0).attr('r', R);
-    g.select('.initials').attr('x', 46 * s).attr('y', 0).attr('font-size', 16 * s).text(initials(p.name)).style('display', thumb ? 'none' : null);
-    g.select('.photo').attr('x', 46 * s - R).attr('y', -R).attr('width', 2 * R).attr('height', 2 * R)
-      .attr('href', thumb || null).style('display', thumb ? null : 'none');
-    const nameT = g.select('.name').attr('x', 86 * s).attr('font-size', 16 * s);
-    nameT.selectAll('tspan').remove();
-    const baseY = lines.length > 1 ? -16 * s : -6 * s;
-    lines.forEach((ln, i) => nameT.append('tspan').attr('x', 86 * s).attr('y', baseY + i * 19 * s).attr('dominant-baseline', 'central').text(ln));
-    const sub = dead ? `In memory${p.deathDate ? ' · † ' + year(p.deathDate) : ''}` : `Gen ${gen + 1}${kids ? ' · ' + plural(kids, 'child') : ''}`;
-    g.select('.sub').attr('x', 86 * s).attr('y', (lines.length > 1 ? 23 : 16) * s).attr('dominant-baseline', 'central').attr('font-size', 12.5 * s).text(sub);
-    let cx = W - 14 * s;
-    for (const [cls, on, w] of [['tag-mem', dead, 104], ['tag-me', me, 46], ['tag-help', helping, 78]]) {
-      if (!on) continue;
-      const t = g.select('.' + cls), ww = w * s; cx -= ww / 2;
-      t.attr('transform', `translate(${cx},${-H / 2})`);
-      t.select('rect').attr('x', -ww / 2).attr('y', -11 * s).attr('width', ww).attr('height', 22 * s).attr('rx', 11 * s);
-      t.select('text').attr('font-size', 10.5 * s);
-      cx -= ww / 2 + 6 * s;
-    }
-    const b = g.select('.kids-badge').style('display', kids ? null : 'none').attr('transform', `translate(${W},0)`);
-    b.select('circle').attr('r', R * 0.9);
-    b.select('text').attr('font-size', (kids > 99 ? 12 : 15) * s).text(open ? '−' : kids);
-    g.select('title').text(`${dead ? '† ' : ''}${p.name} — ${kids ? (open ? 'click to hide children' : 'click to show children') : 'no children recorded'}`);
-  });
-
-  all.transition().duration(dur).ease(d3.easeBackOut.overshoot(0.9)).attr('transform', d => `translate(${d.y},${d.x}) scale(1)`).attr('opacity', 1);
-  if (dur) enter.transition().delay((d, i) => Math.min(i * 25, 300)).duration(dur).ease(d3.easeBackOut.overshoot(1.1))
-    .attr('transform', d => `translate(${d.y},${d.x}) scale(1)`).attr('opacity', 1);
-  node.exit().transition().duration(dur * 0.8).ease(d3.easeCubicIn)
-    .attr('transform', () => { const o = src || { x: 0, y: 0 }; return `translate(${o.y},${o.x}) scale(.2)`; }).attr('opacity', 0).remove();
-  gNodes.selectAll('g.node').sort((a, b) => (a.x - b.x) || (a.depth - b.depth));
-  S.pos = newPos;
+  if (!S.persons.has(S.cur)) S.cur = S.rootId;
+  if (!S.persons.has(S.sel)) S.sel = S.cur;
+  const cur = S.cur, p = P(cur), kids = childIds(cur), dead = !!p.deceased;
+  const av = $('#av'); av.className = 'av' + (dead ? ' mem' : '');
+  av.style.background = dead ? 'var(--memorial)' : orbBg(sibIdx(cur));
+  av.innerHTML = faceHTML(cur) + (kids.length ? `<b>${kids.length}</b>` : '');
+  $('#who').textContent = (dead ? '† ' : '') + (cur === S.rootId ? `The ${p.name} family` : p.name);
+  $('#meta').textContent = metaOf(cur);
+  let ha = btn('info', 'ghost small', 'i-info', 'Details');
+  if (canAddChild(cur)) ha += btn('add', 'primary small', 'i-add', 'Add child');
+  if (S.myPersonId === cur) ha += '<span class="badge" style="align-self:center">This is you</span>';
+  $('#hero-actions').innerHTML = ha;
+  $('#crumbs').innerHTML = [...ancestors(cur), cur].map(id => `<button data-go="${id}"${id === cur ? ' aria-current="location"' : ''}>${isDead(id) ? '† ' : ''}${esc(P(id).name)}</button>`).join('');
+  const cr = $('#crumbs'); cr.scrollLeft = cr.scrollWidth;
+  const q = searchQ();
+  $('#grid').hidden = S.tab !== 'grid'; $('#list').hidden = S.tab !== 'list';
+  if (S.tab === 'grid') {
+    let items = kids;
+    if (q) items = [...S.persons.values()].filter(x => x.name.toLowerCase().includes(q))
+      .sort((a, b) => a.name.toLowerCase().indexOf(q) - b.name.toLowerCase().indexOf(q) || a.name.localeCompare(b.name)).map(x => x.id);
+    tileIds = items.slice(0, 60);
+    $('#grid').innerHTML = tileIds.length ? tileIds.map((id, k) => tileHTML(id, k, !!q)).join('')
+      : `<p class="empty">${q ? `No one matches “${esc(q)}”.` : `No children recorded for ${esc(p.name)} yet.`}${!q && canAddChild(cur) ? '<br><br>' + btn('add', 'primary', 'i-add', 'Add a child') : ''}</p>`;
+  } else renderOutline(q);
+  const par = p.parentId && S.persons.has(p.parentId);
+  $('#up').disabled = !par;
+  showSel();
+  if (S.view === 'tree') history.replaceState(null, '', cur === S.rootId ? location.pathname : `#p=${cur}`);
 }
-
-function burst(id) {
-  if (reduceMotion) return;
-  const p = S.pos.get(id); if (!p) return;
-  const { s, R } = dims(), dead = isDead(id);
-  const c = S.settings.hc ? '#FFD400' : dead ? '#6D6F71' : genColor(S.depth.get(id) || 0);
-  const cx = p.y + 46 * s, cy = p.x;
-  for (let k = 0; k < 2; k++) gFx.append('circle').attr('class', 'ripple').attr('cx', cx).attr('cy', cy).attr('r', R).attr('stroke', c).attr('opacity', .8)
-    .transition().delay(k * 140).duration(700).ease(d3.easeCubicOut).attr('r', R * 3.4).attr('opacity', 0).remove();
-  const colors = dead ? ['#FFFFFF', '#C9CACC', '#FEC017'] : [c, '#FEC017', '#E11B22'];
-  for (let i = 0; i < 14; i++) {
-    const a = (Math.PI * 2 * i) / 14 + Math.random() * 0.3, d = (60 + Math.random() * 50) * s;
-    gFx.append('circle').attr('class', 'spark').attr('cx', cx).attr('cy', cy).attr('r', (3 + Math.random() * 3) * s)
-      .attr('fill', colors[i % 3]).attr('stroke', 'rgba(0,0,0,.2)')
-      .transition().duration(650 + Math.random() * 250).ease(d3.easeCubicOut)
-      .attr('cx', cx + Math.cos(a) * d).attr('cy', cy + Math.sin(a) * d).attr('r', 0).remove();
-  }
+function tileHTML(id, k, searching) {
+  const p = P(id), i = sibIdx(id), pal = PAL[i % 4], kc = childIds(id).length, dead = !!p.deceased;
+  const me = S.myPersonId === id, helping = S.helps.includes(id);
+  const tag = dead ? '<span class="tag">† IN MEMORY</span>' : me ? '<span class="tag">YOU</span>' : helping ? '<span class="tag">HELPING</span>' : '';
+  const par = P(p.parentId);
+  return `<button class="tile${id === S.sel ? ' on' : ''}${dead ? ' mem' : ''}${me ? ' me' : ''}" data-t="${k}" style="background:linear-gradient(160deg,${pal[0]},${pal[1]});animation-delay:${Math.min(k * 35, 420)}ms"
+    aria-label="${esc(p.name)}. ${dead ? 'Deceased, in loving memory. ' : ''}${kc ? plural(kc, 'child') + ', open their branch' : 'No children, show details'}. Generation ${genOf(id)}.${me ? ' This is you.' : ''}">
+    ${tag}<div class="orb" style="background:${dead ? '#474D57' : orbBg(i)}" aria-hidden="true">${faceHTML(id)}</div>
+    <i class="bd" aria-hidden="true">${kc || LEAF}</i>
+    <h3>${dead ? '† ' : ''}${esc(p.name)}</h3>
+    <span class="k">${dead ? 'In memory' + (p.deathDate ? ' · ' + year(p.deathDate) : '') : kc ? plural(kc, 'child') : 'No children'}</span>
+    <small>${searching && par ? 'Child of ' + esc(par.name) : 'Generation ' + genOf(id)}</small></button>`;
 }
-function focusOn(id, { k, dur = 750, frac = 0.28 } = {}) {
-  const p = S.pos.get(id); if (!p) return;
-  const box = svg.node().getBoundingClientRect(); if (!box.width) return;
-  const cur = d3.zoomTransform(svg.node());
-  const scale = k ?? Math.max(cur.k, box.width < 700 ? 0.55 : 0.75);
-  const panelOpen = !$('#panel').hidden && box.width > 760;
-  const visibleW = box.width - (panelOpen ? Math.min(440, box.width) : 0);
-  const tx = visibleW * frac - p.y * scale;
-  const ty = (box.width < 760 && !$('#panel').hidden ? box.height * 0.25 : box.height / 2) - p.x * scale;
-  svg.transition().duration(reduceMotion ? 0 : dur).ease(d3.easeCubicInOut).call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(scale));
+function renderOutline(q) {
+  const hit = s => q ? esc(s).replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `<mark>${m}</mark>`) : esc(s);
+  const memo = new Map();
+  const keep = id => { if (!q) return true; if (memo.has(id)) return memo.get(id); const r = P(id).name.toLowerCase().includes(q) || childIds(id).some(keep); memo.set(id, r); return r; };
+  outlineIds = [];
+  const li = (id, open) => {
+    const k = outlineIds.push(id) - 1, all = childIds(id), kids = all.filter(keep), o = open || !!q, dead = isDead(id);
+    return `<li class="${o ? '' : 'c'}"><div>${all.length ? `<button class="tg" data-tg aria-expanded="${o}" aria-label="Show or hide children of ${esc(P(id).name)}">${o ? '−' : '+'}</button>` : '<span class="dotx" aria-hidden="true">•</span>'}<button class="n${dead ? ' mem' : ''}${id === S.sel ? ' on' : ''}" data-n="${k}">${dotHTML(id)}<span>${dead ? '† ' : ''}${hit(P(id).name)}</span></button></div>${kids.length ? '<ul>' + kids.map(c => li(c, false)).join('') + '</ul>' : ''}</li>`;
+  };
+  $('#list').innerHTML = keep(S.cur) ? '<ul>' + li(S.cur, true) + '</ul>' : `<p class="empty">No one matches “${esc(q)}”.</p>`;
 }
-function fitAll() {
-  const b = gRoot.node().getBBox(), box = svg.node().getBoundingClientRect(); if (!b.width) return;
-  const k = Math.min(1.2, 0.9 / Math.max(b.width / box.width, b.height / box.height));
-  svg.transition().duration(reduceMotion ? 0 : 750).call(zoom.transform, d3.zoomIdentity.translate(box.width / 2 - (b.x + b.width / 2) * k, box.height / 2 - (b.y + b.height / 2) * k).scale(k));
+function showSel() {
+  const id = S.sel, p = P(id); if (!p) return;
+  $('#sel-name').textContent = (p.deceased ? '† ' : '') + p.name;
+  $('#sel-meta').textContent = metaOf(id);
+  const t = $('#thumb'); t.className = 'thumb' + (p.deceased ? ' mem' : '');
+  t.style.background = p.deceased ? 'var(--memorial)' : orbBg(sibIdx(id)); t.innerHTML = faceHTML(id);
+  $('#go').disabled = !childIds(id).length || id === S.cur;
 }
-$('#zoom-in').onclick = () => svg.transition().duration(300).call(zoom.scaleBy, 1.3);
-$('#zoom-out').onclick = () => svg.transition().duration(300).call(zoom.scaleBy, 1 / 1.3);
-$('#zoom-fit').onclick = fitAll;
-$('#collapse-all').onclick = () => { S.expanded = new Set([S.rootId]); update(S.rootId); setTimeout(() => focusOn(S.rootId, { frac: 0.15 }), 50); };
-
-function onNodeActivate(id, ev) {
-  const wasSelected = S.selected === id;
-  if (childIds(id).length) { if (S.expanded.has(id) && wasSelected) collapse(id); else S.expanded.add(id); }
-  S.selected = id; update(id); burst(id); openPanel(id);
-  setTimeout(() => focusOn(id), 60);
-  if (ev?.type === 'keydown') setTimeout(() => gNodes.selectAll('g.node').filter(d => d.data === id).node()?.focus(), 600);
-}
-function collapse(id) { const st = [id]; while (st.length) { const c = st.pop(); S.expanded.delete(c); st.push(...childIds(c)); } }
-function reveal(id, { open = true } = {}) {
+function openBranch(id) {
   if (!S.persons.has(id)) return;
-  ancestors(id).forEach(a => S.expanded.add(a));
-  if (open && childIds(id).length) S.expanded.add(id);
-  S.selected = id;
+  S.cur = id; S.sel = id; $('#q').value = '';
   if (S.view !== 'tree') setView('tree');
-  update(id); openPanel(id);
-  setTimeout(() => { focusOn(id); burst(id); }, 80);
+  renderBranch();
+  $('#main').scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
 }
+function reveal(id) {
+  if (!S.persons.has(id)) return;
+  const par = P(id).parentId;
+  S.cur = childIds(id).length || !par || !S.persons.has(par) ? id : par;
+  S.sel = id; $('#q').value = '';
+  if (S.view !== 'tree') setView('tree');
+  renderBranch(); openPanel(id);
+}
+function setTabs() { $('#tab-grid').setAttribute('aria-pressed', String(S.tab === 'grid')); $('#tab-list').setAttribute('aria-pressed', String(S.tab === 'list')); }
+$('#tab-grid').onclick = () => { S.tab = 'grid'; setTabs(); renderBranch(); };
+$('#tab-list').onclick = () => { S.tab = 'list'; setTabs(); renderBranch(); };
+$('#grid').addEventListener('click', e => {
+  const b = e.target.closest('[data-t]'); if (!b) return;
+  const id = tileIds[+b.dataset.t];
+  if (childIds(id).length) openBranch(id); else { S.sel = id; renderBranch(); openPanel(id); }
+});
+$('#list').addEventListener('click', e => {
+  const t = e.target.closest('[data-tg]');
+  if (t) { const l = t.closest('li'); l.classList.toggle('c'); const o = !l.classList.contains('c'); t.textContent = o ? '−' : '+'; t.setAttribute('aria-expanded', String(o)); return; }
+  const b = e.target.closest('[data-n]'); if (!b) return;
+  S.sel = outlineIds[+b.dataset.n];
+  $('#list').querySelectorAll('.n.on').forEach(x => x.classList.remove('on')); b.classList.add('on'); showSel();
+});
+$('#list').addEventListener('dblclick', e => { const b = e.target.closest('[data-n]'); if (b) openPanel(outlineIds[+b.dataset.n]); });
+$('#crumbs').addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) openBranch(b.dataset.go); });
+$('#view-tree').addEventListener('click', e => {
+  const a = e.target.closest('[data-act]'); if (!a) return;
+  if (a.dataset.act === 'info') openPanel(S.cur); else if (a.dataset.act === 'add') addChild(S.cur);
+});
+$('#q').addEventListener('input', renderBranch);
+$('#go').onclick = () => { if (childIds(S.sel).length) { S.tab = 'grid'; setTabs(); openBranch(S.sel); } };
+$('#sel-info').onclick = () => openPanel(S.sel);
+$('#home').onclick = () => openBranch(S.rootId);
+$('#up').onclick = () => { const par = P(S.cur)?.parentId; if (par && S.persons.has(par)) openBranch(par); };
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Backspace' || S.view !== 'tree' || $('#dialog').open || e.target.closest('input,textarea,select,[contenteditable]')) return;
+  const par = P(S.cur)?.parentId; if (par && S.persons.has(par)) { e.preventDefault(); openBranch(par); }
+});
 
 /* ================= panel ================= */
 const CANDLE = `<svg class="candle" viewBox="0 0 44 92" aria-hidden="true"><path class="flame" d="M22 3c6 8 7 13 7 16a7 7 0 0 1-14 0c0-3 1-8 7-16z" fill="#FEC017"/><path class="flame" d="M22 11c3 4 3.5 6.5 3.5 8a3.5 3.5 0 0 1-7 0c0-1.5.5-4 3.5-8z" fill="#fff" opacity=".85"/><rect x="20.5" y="26" width="3" height="7" fill="#1D1D1F"/><rect x="10" y="33" width="24" height="56" rx="4" fill="#FFFFFF" stroke="#1D1D1F" stroke-width="2.5"/></svg>`;
-const btn = (act, cls, ico, label) => `<button class="btn ${cls}" data-act="${act}"><svg class="ico" aria-hidden="true"><use href="#${ico}"/></svg>${label}</button>`;
+function btn(act, cls, ico, label) { return BTN(act, cls, ico, label); }
+const BTN = (act, cls, ico, label) => `<button class="btn ${cls}" data-act="${act}"><svg class="ico" aria-hidden="true"><use href="#${ico}"/></svg>${label}</button>`;
 
 function openPanel(id) {
   const p = P(id); if (!p) return;
@@ -340,7 +289,7 @@ function openPanel(id) {
   if (canEdit(id)) h += btn('edit', 'ghost', 'i-edit', S.isAdmin ? 'Edit details' : 'Edit name');
   if (canPhoto(id)) h += btn('photo', 'ghost', 'i-camera', thumbOf(id) ? 'Change photo' : 'Add photo');
   if (canPhoto(id) && thumbOf(id)) h += btn('rmphoto', 'ghost', 'i-trash', 'Remove photo');
-  h += btn('center', 'ghost', 'i-target', 'Centre in tree');
+  if (childIds(id).length && S.cur !== id) h += btn('center', 'ghost', 'i-target', 'Open their branch');
   if (S.user && !S.isAdmin && !S.myPersonId && !S.myClaim && !dead) h += btn('claim', 'accent', 'i-me', 'This is me');
   if (isMember() && !manages(id) && !dead && !myHelpReq) h += btn('help', 'ghost', 'i-help', 'Help this person');
   if (S.user) h += btn('report', 'ghost', 'i-share', 'Share news about this person');
@@ -361,13 +310,11 @@ function openPanel(id) {
   $('#panel-body').innerHTML = h; panel.scrollTop = 0;
   const wasHidden = panel.hidden; panel.hidden = false;
   requestAnimationFrame(() => panel.classList.add('show'));
-  if (wasHidden && innerWidth > 760) setTimeout(() => focusOn(id), 100);
   if (thumb && !full) loadFullPhoto(id);
 }
 function closePanel() {
   const panel = $('#panel'); panel.classList.remove('show');
   setTimeout(() => { panel.hidden = true; }, 380);
-  S.selected = null; update(null, false);
 }
 $('#panel-close').onclick = closePanel;
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#panel').hidden && !$('#dialog').open) closePanel(); });
@@ -378,7 +325,7 @@ $('#panel').addEventListener('click', e => {
   if (ph) return pickPhoto(ph.dataset.photo);
   if (go) return reveal(go.dataset.go);
   if (!act) return;
-  ({ add: () => addChild(id), edit: () => editPerson(id), center: () => { focusOn(id); burst(id); },
+  ({ add: () => addChild(id), edit: () => editPerson(id), center: () => { closePanel(); openBranch(id); },
      claim: () => claimPerson(id), link: () => linkAccount(id), delete: () => deletePerson(id),
      help: () => offerHelp(id), report: () => shareNews(id), photo: () => pickPhoto(id), rmphoto: () => removePhoto(id) })[act.dataset.act]?.();
 });
@@ -432,9 +379,9 @@ function addChild(parentId) {
       const order = Math.max(-1, ...childIds(parentId).map(k => P(k).order ?? 0)) + 1;
       const data = { name, parentId, order, createdAt: serverTimestamp(), createdBy: S.user.uid, updatedAt: serverTimestamp(), updatedBy: S.user.uid };
       if (clean(v.note)) data.note = v.note.trim();
-      const ref = await addDoc(collection(db, 'persons'), data);
-      S.expanded.add(parentId); toast(`${name} has been added to the family`);
-      setTimeout(() => { if (S.persons.has(ref.id)) { S.selected = parentId; update(parentId); openPanel(parentId); burst(ref.id); } }, 400);
+      await addDoc(collection(db, 'persons'), data);
+      toast(`${name} has been added to the family`);
+      if (S.cur !== parentId) setTimeout(() => openBranch(parentId), 300);
     }
   });
 }
@@ -527,7 +474,7 @@ async function uploadPhoto(id, file) {
     await photoApi({ action: 'upload', personId: id, personName: P(id).name, data: full.split(',')[1] });
     await setDoc(doc(db, 'thumbs', id), { img: thumb, updatedAt: serverTimestamp(), updatedBy: S.user.uid });
     S.fullPhotos.set(id, full);
-    toast(`Photo saved for ${P(id).name}`); burst(id); refreshPanel();
+    toast(`Photo saved for ${P(id).name}`); refreshPanel();
   } catch (e) { console.error(e); toast(friendlyError(e), true); }
 }
 function removePhoto(id) {
@@ -871,9 +818,10 @@ function setView(v) {
   if (v === 'admin' && !S.isAdmin) v = 'tree';
   S.view = v;
   document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.dataset.view === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  ['tree', 'list', 'news', 'admin'].forEach(k => { $('#view-' + k).hidden = k !== v; });
-  if (v !== 'tree' && !$('#panel').hidden && v !== 'list') closePanel();
-  if (v === 'list') renderList();
+  ['tree', 'news', 'admin'].forEach(k => { $('#view-' + k).hidden = k !== v; });
+  $('#main').classList.toggle('wide', v !== 'tree');
+  if (v !== 'tree' && !$('#panel').hidden) closePanel();
+  if (v === 'tree') renderBranch();
   if (v === 'news') { renderNews(); localStorage.setItem('ft-news-seen', String(Date.now())); }
   if (v === 'admin') renderAdmin();
   updateBadges();
@@ -946,7 +894,7 @@ function startRoleFeeds() {
   roleKey = key; stop(roleUnsubs); S.ann = new Map(); S.annParts = {};
   if (!S.isAdmin && !S.myPersonId) return;
   const err = e => console.warn('feed', e.code || e);
-  roleUnsubs.push(onSnapshot(collection(db, 'thumbs'), s => { S.thumbs = new Map(s.docs.map(d => [d.id, d.data().img])); if (S.rootId) update(null, false); refreshPanel(); if (S.view === 'list') renderList(); }, err));
+  roleUnsubs.push(onSnapshot(collection(db, 'thumbs'), s => { S.thumbs = new Map(s.docs.map(d => [d.id, d.data().img])); renderBranch(); refreshPanel(); }, err));
   roleUnsubs.push(onSnapshot(collection(db, 'owners'), s => { S.members = s.docs.map(d => ({ email: d.id, ...d.data() })); rerenderViews(); }, err));
   const annCol = collection(db, 'announcements');
   const mergeAnn = () => { S.ann = new Map(); Object.values(S.annParts).forEach(m => m.forEach((v, k) => S.ann.set(k, v))); rerenderViews(); };
@@ -963,7 +911,7 @@ function startRoleFeeds() {
   }
 }
 function refreshPanel() { const id = $('#panel').dataset.id; if (!$('#panel').hidden && id && S.persons.has(id)) openPanel(id); }
-function refreshAfterAuth() { renderAccount(); renderBanner(); updateBadges(); if (S.rootId) update(null, false); refreshPanel(); rerenderViews(); if (S.view === 'admin' && !S.isAdmin) setView('tree'); }
+function refreshAfterAuth() { renderAccount(); renderBanner(); updateBadges(); renderBranch(); refreshPanel(); rerenderViews(); if (S.view === 'admin' && !S.isAdmin) setView('tree'); }
 
 function renderAccount() {
   const el = $('#account');
@@ -986,7 +934,8 @@ function toggleMenu() {
     <button class="btn" role="menuitem" data-m="news"><svg class="ico" aria-hidden="true"><use href="#i-news"/></svg>Announcements</button>
     ${S.isAdmin ? `<button class="btn" role="menuitem" data-m="admin"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg>Admin desk</button>` : ''}
     <button class="btn" role="menuitem" data-m="out"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg>Sign out</button>`;
-  document.querySelector('.masthead').appendChild(m);
+  document.body.appendChild(m);
+  const cr = chip.getBoundingClientRect(); m.style.top = (cr.bottom + 8) + 'px'; m.style.right = Math.max(12, innerWidth - cr.right) + 'px';
   chip.setAttribute('aria-expanded', 'true'); m.querySelector('button')?.focus();
   m.onclick = e => {
     const b = e.target.closest('[data-m]'); if (!b) return; m.remove();
@@ -996,58 +945,6 @@ function toggleMenu() {
 }
 document.addEventListener('click', e => { if (!e.target.closest('.menu')) document.querySelector('.menu')?.remove(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelector('.menu')?.remove(); });
-
-/* ================= search ================= */
-const sInput = $('#search-input'), sList = $('#search-results');
-let sIdx = -1, sItems = [];
-sInput.addEventListener('input', () => {
-  const q = sInput.value.trim().toLowerCase();
-  if (q.length < 2) { sList.hidden = true; sInput.setAttribute('aria-expanded', 'false'); return; }
-  sItems = [...S.persons.values()].filter(p => p.name.toLowerCase().includes(q))
-    .sort((a, b) => a.name.toLowerCase().indexOf(q) - b.name.toLowerCase().indexOf(q) || a.name.localeCompare(b.name)).slice(0, 15);
-  sIdx = -1;
-  sList.innerHTML = sItems.length ? sItems.map((p, i) => {
-    const par = P(p.parentId), g = S.depth.get(p.id) || 0;
-    return `<li role="option" id="sr-${i}" data-id="${p.id}" aria-selected="false">${dotHTML(p.id)}
-      <span><span class="r-name">${p.deceased ? '† ' : ''}${esc(p.name)}</span><br><span class="r-sub">${p.deceased ? 'In memory · ' : ''}Gen ${g + 1}${par ? ` · child of ${esc(par.name)}` : ''}</span></span></li>`;
-  }).join('') : '<li class="empty" role="option" aria-disabled="true">No matches</li>';
-  sList.hidden = false; sInput.setAttribute('aria-expanded', 'true');
-});
-sInput.addEventListener('keydown', e => {
-  if (sList.hidden) return;
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    e.preventDefault(); sIdx = Math.max(0, Math.min(sItems.length - 1, sIdx + (e.key === 'ArrowDown' ? 1 : -1)));
-    sList.querySelectorAll('li').forEach((li, i) => li.setAttribute('aria-selected', String(i === sIdx)));
-    sInput.setAttribute('aria-activedescendant', `sr-${sIdx}`); sList.querySelector(`#sr-${sIdx}`)?.scrollIntoView({ block: 'nearest' });
-  } else if (e.key === 'Enter' && sItems.length) { e.preventDefault(); pickSearch(sItems[Math.max(0, sIdx)].id); }
-  else if (e.key === 'Escape') sList.hidden = true;
-});
-sList.addEventListener('click', e => { const li = e.target.closest('li[data-id]'); if (li) pickSearch(li.dataset.id); });
-document.addEventListener('click', e => { if (!e.target.closest('.search')) sList.hidden = true; });
-function pickSearch(id) { sList.hidden = true; sInput.value = ''; sInput.setAttribute('aria-expanded', 'false'); reveal(id); }
-
-/* ================= list view ================= */
-function renderList() {
-  const build = id => {
-    const p = P(id), k = childIds(id), g = S.depth.get(id) || 0, dead = !!p.deceased;
-    const head = `${dotHTML(id)}<span class="nm">${dead ? '† ' : ''}${esc(p.name)}</span>
-      <span class="ct">${dead ? 'In memory' + (p.deathDate ? ' · ' + year(p.deathDate) : '') + (k.length ? ' · ' : '') : ''}${k.length ? plural(k.length, 'child') : ''}</span>
-      <button class="btn ghost small" data-open="${id}" aria-label="Details for ${esc(p.name)}">Details</button>`;
-    return k.length ? `<li><details ${g < 1 ? 'open' : ''}><summary class="${dead ? 'is-mem' : ''}">${head}</summary><ul>${k.map(build).join('')}</ul></details></li>`
-      : `<li><div class="leaf ${dead ? 'is-mem' : ''}">${head}</div></li>`;
-  };
-  $('#list-root').innerHTML = S.rootId ? `<ul>${build(S.rootId)}</ul>` : '';
-}
-$('#list-root').addEventListener('click', e => { const b = e.target.closest('[data-open]'); if (!b) return; e.preventDefault(); openPanel(b.dataset.open); });
-
-/* ================= stats & legend ================= */
-function renderLegend(maxGen) {
-  $('#legend').innerHTML = Array.from({ length: maxGen + 1 }, (_, g) => `<span style="--c:${genColor(g)}"><i></i>Gen ${g + 1}</span>`).join('') + '<span><i class="mem"></i>† In memory</span>';
-}
-function countUp(el, to) {
-  const from = +el.textContent || 0; if (reduceMotion || from === to) { el.textContent = to; return; }
-  d3.select(el).transition().duration(1200).ease(d3.easeCubicOut).tween('text', () => { const i = d3.interpolateRound(from, to); return t => el.textContent = i(t); });
-}
 
 /* ================= people feed ================= */
 onSnapshot(collection(db, 'persons'), snap => {
@@ -1064,20 +961,15 @@ onSnapshot(collection(db, 'persons'), snap => {
   let maxGen = 0, families = 0, memory = 0;
   const st = root ? [[root, 0]] : [];
   while (st.length) { const [id, g] = st.pop(); S.depth.set(id, g); maxGen = Math.max(maxGen, g); if (childIds(id).length) families++; if (P(id).deceased) memory++; childIds(id).forEach(c => st.push([c, g + 1])); }
-  countUp($('#stat-people'), S.persons.size); countUp($('#stat-gens'), maxGen + 1);
-  countUp($('#stat-families'), families); countUp($('#stat-memory'), memory);
-  renderLegend(maxGen);
+  $('#count-top').textContent = `${S.persons.size} members · ${maxGen + 1} generations${memory ? ` · ${memory} in memory` : ''}`;
   if (S.firstRender && root) {
     S.firstRender = false;
-    S.expanded = new Set([root, ...childIds(root)]);
+    S.cur = root; S.sel = root;
     const m = location.hash.match(/p=([\w-]+)/);
-    update(root, true); hideSplash();
-    setTimeout(() => (m && S.persons.has(m[1])) ? reveal(m[1]) : focusOn(root, { frac: 0.1, k: innerWidth < 700 ? 0.55 : 0.8 }), 300);
+    if (m && S.persons.has(m[1])) { const id = m[1], par = P(id).parentId; S.cur = childIds(id).length || !par ? id : par; S.sel = id; }
+    renderBranch(); hideSplash();
   } else {
-    for (const id of [...S.expanded]) if (!S.persons.has(id)) S.expanded.delete(id);
-    if (S.selected && !S.persons.has(S.selected)) S.selected = null;
-    update(null, true); refreshPanel();
-    if (S.view === 'list') renderList();
+    renderBranch(); refreshPanel();
     if (S.view === 'admin') renderAdmin();
   }
 }, err => { console.error(err); hideSplash(); toast('Could not load the family tree. Check your connection and refresh.', true); });

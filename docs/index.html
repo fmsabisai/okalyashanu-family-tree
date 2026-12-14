@@ -5,19 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Okalyashanu Family Tree</title>
   <meta name="description" content="Explore and grow the Okalyashanu family tree together.">
-  <meta name="theme-color" content="#B8141A">
+  <meta name="theme-color" content="#6a7fe6">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="icons/icon.svg?v=3" type="image/svg+xml">
-  <link rel="icon" href="icons/favicon-32.png?v=3" sizes="32x32" type="image/png">
-  <link rel="apple-touch-icon" href="icons/icon-180.png?v=3">
+  <link rel="icon" href="icons/icon.svg?v=6" type="image/svg+xml">
+  <link rel="icon" href="icons/favicon-32.png?v=6" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png?v=6">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Okalyashanu">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=4">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/app.css?v=6">
   <script>
     (function () {
       try {
@@ -87,99 +87,85 @@
 
   <a class="skip-link" href="#main">Skip to content</a>
 
-  <header class="masthead">
-    <div class="utility">
-      <p class="utility-msg">Rooted together, growing together</p>
-      <div class="utility-tools" role="group" aria-label="Accessibility">
-        <span class="u-label" aria-hidden="true">Text</span>
-        <button id="text-dec" class="u-btn" aria-label="Smaller text">A−</button>
-        <button id="text-inc" class="u-btn big" aria-label="Larger text">A+</button>
-        <button id="contrast" class="u-btn" aria-pressed="false" aria-label="High contrast mode">
-          <svg class="ico" aria-hidden="true"><use href="#i-contrast"/></svg><span class="u-txt">Contrast</span></button>
-        <button id="install-btn" class="u-btn" hidden aria-label="Install app">
-          <svg class="ico" aria-hidden="true"><use href="#i-download"/></svg><span class="u-txt">Install</span></button>
-      </div>
-    </div>
+  <div class="stage">
+    <div class="giant" aria-hidden="true">FAMILY</div>
+    <span class="spark" style="top:14%;left:16%;width:9px;height:9px;border-radius:50%"></span>
+    <span class="spark" style="top:20%;right:20%;width:14px;height:14px;transform:rotate(45deg);border-radius:3px"></span>
+    <span class="spark" style="bottom:22%;left:22%;width:16px;height:16px;border-radius:50%"></span>
+    <span class="spark" style="bottom:30%;right:14%;width:14px;height:14px;clip-path:polygon(50% 0,100% 100%,0 100%)"></span>
+    <span class="spark" style="top:48%;left:7%;width:7px;height:7px;border-radius:50%"></span>
+    <span class="spark" style="bottom:8%;right:34%;width:12px;height:12px;transform:rotate(20deg);border-radius:2px"></span>
 
-    <div class="brandbar">
-      <a class="brand" href="./" aria-label="Okalyashanu Family Tree home">
-        <img class="brand-logo" src="icons/icon.svg?v=3" alt="" width="56" height="56">
-        <span class="brand-text"><strong>OKALYASHANU</strong><span>Family Tree</span></span>
-      </a>
-      <div class="search" role="search">
-        <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
-        <label for="search-input" class="sr-only">Search for a family member</label>
-        <input id="search-input" type="search" placeholder="Search a family member…" autocomplete="off"
-               role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list">
-        <ul id="search-results" role="listbox" hidden></ul>
-      </div>
-      <div id="account" class="account"></div>
-    </div>
-
-    <nav class="mainnav" aria-label="Main">
-      <button class="nav-btn" data-view="tree" aria-current="page"><svg class="ico" aria-hidden="true"><use href="#i-tree"/></svg><span>Family Tree</span></button>
-      <button class="nav-btn" data-view="list"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg><span>List</span></button>
-      <button class="nav-btn" data-view="news"><svg class="ico" aria-hidden="true"><use href="#i-news"/></svg><span>Announcements</span><b class="nav-badge" id="news-badge" hidden></b></button>
-      <button class="nav-btn" id="nav-share"><svg class="ico" aria-hidden="true"><use href="#i-share"/></svg><span>Share News</span></button>
-      <button class="nav-btn" data-view="admin" id="nav-admin" hidden><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg><span>Admin</span><b class="nav-badge" id="admin-badge" hidden></b></button>
-    </nav>
-  </header>
-
-  <main id="main">
-    <!-- tree -->
-    <section id="view-tree" class="view" aria-label="Family tree">
-      <div class="stats" aria-label="Family statistics">
-        <div class="stat"><svg class="stat-ico" aria-hidden="true"><use href="#i-people"/></svg><div><strong id="stat-people">0</strong><span>People</span></div></div>
-        <div class="stat"><svg class="stat-ico" aria-hidden="true"><use href="#i-layers"/></svg><div><strong id="stat-gens">0</strong><span>Generations</span></div></div>
-        <div class="stat"><svg class="stat-ico" aria-hidden="true"><use href="#i-home"/></svg><div><strong id="stat-families">0</strong><span>Families</span></div></div>
-        <div class="stat memorial-stat"><svg class="stat-ico" aria-hidden="true"><use href="#i-candle"/></svg><div><strong id="stat-memory">0</strong><span>In memory</span></div></div>
-      </div>
-      <div id="onboard-banner" class="onboard" hidden></div>
-      <div id="tree-wrap" class="tree-wrap" tabindex="-1" aria-label="Interactive family tree. Use Tab to move between people and Enter to open them.">
-        <svg id="tree" role="group" aria-label="Family tree diagram"></svg>
-        <div class="zoom" role="group" aria-label="Zoom controls">
-          <button id="zoom-in" class="z-btn" aria-label="Zoom in"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
-          <button id="zoom-out" class="z-btn" aria-label="Zoom out"><svg class="ico" aria-hidden="true"><use href="#i-minus"/></svg></button>
-          <button id="zoom-fit" class="z-btn" aria-label="Fit tree to screen"><svg class="ico" aria-hidden="true"><use href="#i-fit"/></svg></button>
-          <button id="collapse-all" class="z-btn" aria-label="Collapse to first generations"><svg class="ico" aria-hidden="true"><use href="#i-collapse"/></svg></button>
+    <header class="top">
+      <div class="brand"><i><img src="icons/logo-mark.svg?v=6" alt=""></i><div>Okalyashanu<small id="count-top">Family tree</small></div></div>
+      <div class="top-r">
+        <div class="top-r" role="group" aria-label="Display settings">
+          <button id="text-dec" class="glass" aria-label="Smaller text">A−</button>
+          <button id="text-inc" class="glass" aria-label="Larger text">A+</button>
+          <button id="contrast" class="glass" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-contrast"/></svg><span class="u-txt">Contrast</span></button>
+          <button id="install-btn" class="glass" hidden><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg><span class="u-txt">Install</span></button>
         </div>
-        <div class="legend" id="legend" aria-label="Generation colours"></div>
+        <div id="account"></div>
       </div>
-    </section>
+    </header>
 
-    <!-- list -->
-    <section id="view-list" class="view page" hidden aria-labelledby="list-h">
-      <div class="page-inner">
-        <h2 class="section-title" id="list-h">All family members</h2>
-        <p class="lead">Open a name to see their children. Select “Details” to view or edit a person.</p>
-        <div id="list-root"></div>
-      </div>
-    </section>
+    <main class="shell" id="main">
+      <div class="notch" aria-hidden="true"></div>
 
-    <!-- announcements -->
-    <section id="view-news" class="view page" hidden aria-labelledby="news-h">
-      <div class="page-hero">
-        <div class="page-inner">
-          <p class="eyebrow">Family life</p>
-          <h2 id="news-h">Family Announcements</h2>
-          <p>Weddings, baptisms, confirmations, gatherings and memorials, shared with the whole family.</p>
+      <section id="view-tree" class="view" aria-label="Family branches">
+        <section class="hero">
+          <div class="av" id="av"></div>
+          <h1 id="who">Loading the family…</h1>
+          <p id="meta"></p>
+          <div class="hero-actions" id="hero-actions"></div>
+        </section>
+        <div id="onboard-banner" class="banner" hidden></div>
+        <nav class="crumbs" id="crumbs" aria-label="Ancestors"></nav>
+        <div class="search">
+          <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
+          <input id="q" type="search" placeholder="Search a family member" autocomplete="off" aria-label="Search a family member">
         </div>
-      </div>
-      <div class="page-inner" id="news-body"></div>
-    </section>
-
-    <!-- admin -->
-    <section id="view-admin" class="view page" hidden aria-labelledby="admin-h">
-      <div class="page-hero">
-        <div class="page-inner">
-          <p class="eyebrow">Administration</p>
-          <h2 id="admin-h">Admin Desk</h2>
-          <p>Verify family members, approve helpers and deal with news shared by the family.</p>
+        <div class="tabs" role="group" aria-label="View">
+          <button id="tab-grid" aria-pressed="true">Branches</button>
+          <button id="tab-list" aria-pressed="false">Outline</button>
         </div>
+        <section class="grid" id="grid" aria-live="polite"></section>
+        <section class="list" id="list" hidden></section>
+        <section class="player" aria-label="Selected person">
+          <div class="thumb" id="thumb" aria-hidden="true"></div>
+          <div><b id="sel-name"></b><small id="sel-meta"></small></div>
+          <button class="play alt" id="sel-info" aria-label="Details and actions for this person"><svg aria-hidden="true"><use href="#i-info"/></svg></button>
+          <button class="play" id="go" aria-label="Open this person's branch"><svg aria-hidden="true"><use href="#i-play"/></svg></button>
+        </section>
+        <p class="note" id="note"></p>
+      </section>
+
+      <section id="view-news" class="view" hidden aria-labelledby="news-h">
+        <div class="page-head"><p class="eyebrow">Family life</p><h1 id="news-h">Announcements</h1>
+          <p>Weddings, baptisms, confirmations, gatherings and memorials.</p></div>
+        <div id="news-body"></div>
+      </section>
+
+      <section id="view-admin" class="view" hidden aria-labelledby="admin-h">
+        <div class="page-head"><p class="eyebrow">Administration</p><h1 id="admin-h">Admin desk</h1>
+          <p>Verify members, approve helpers and handle family news.</p></div>
+        <div id="admin-body"></div>
+      </section>
+    </main>
+
+    <footer class="dock">
+      <div class="r">
+        <button class="ic" id="home" aria-label="Back to the root ancestor" title="Root ancestor"><svg aria-hidden="true"><use href="#i-home2"/></svg></button>
+        <button class="ic" id="up" aria-label="Up one generation" title="Up one generation"><svg aria-hidden="true"><use href="#i-up"/></svg></button>
       </div>
-      <div class="page-inner" id="admin-body"></div>
-    </section>
-  </main>
+      <nav class="r" aria-label="Main">
+        <button class="pill nav-btn" data-view="tree" aria-current="page"><svg class="ico" aria-hidden="true"><use href="#i-tree"/></svg>Family</button>
+        <button class="pill nav-btn" data-view="news"><svg class="ico" aria-hidden="true"><use href="#i-news"/></svg>Announcements<i class="nbadge" id="news-badge" hidden></i></button>
+        <button class="pill" id="nav-share"><svg class="ico" aria-hidden="true"><use href="#i-share"/></svg>Share news</button>
+        <button class="pill nav-btn" data-view="admin" id="nav-admin" hidden><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg>Admin<i class="nbadge" id="admin-badge" hidden></i></button>
+      </nav>
+    </footer>
+  </div>
 
   <aside id="panel" class="panel" aria-labelledby="panel-name" hidden>
     <div class="panel-grip" aria-hidden="true"></div>
@@ -238,11 +224,14 @@
     <symbol id="i-inbox" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1.5 3h5L16 13h5"/></g></symbol>
     <symbol id="i-mail" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></g></symbol>
     <symbol id="i-camera" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M3 8.5A1.5 1.5 0 0 1 4.5 7h3l1.5-2.5h6L16.5 7h3A1.5 1.5 0 0 1 21 8.5V18a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z"/><circle cx="12" cy="13" r="3.6"/></g></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 4l8 8h-5v8H9v-8H4z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></g></symbol>
+    <symbol id="i-home2" viewBox="0 0 24 24"><path d="M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3z" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-google" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></symbol>
   </svg>
 
-  <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
-  <script type="module" src="js/app.js?v=4"></script>
+  <script type="module" src="js/app.js?v=6"></script>
 </body>
 </html>
