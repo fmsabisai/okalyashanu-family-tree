@@ -1,7 +1,7 @@
 /* Okalyashanu Family Tree — main app */
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {
-  getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut, reauthenticateWithPopup
+  getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut, reauthenticateWithPopup, signInAnonymously, updateProfile
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
@@ -496,7 +496,7 @@ function openPanel(id) {
     if (id !== S.rootId) h += btn('delete', 'danger', 'i-trash', 'Delete');
   }
   h += '</div>';
-  if (!S.user) h += `<p class="perm-note">Sign in with Google and find your own name to add and edit your children.</p>`;
+  if (!S.user) h += `<p class="perm-note">Sign in (with or without a Google account) and find your own name to add and edit your children.</p>`;
   else if (myNomination(id) && !isElderPerson(id)) h += `<p class="perm-note">You recommended <strong>${esc(p.name)}</strong> as Onkungulu Yezimo. The admin will decide.</p>`;
   else if (myHelpReq) h += `<p class="perm-note">Your offer to help <strong>${esc(p.name)}</strong> is waiting for the admin's approval.</p>`;
   else if (!S.isAdmin && !canAddChild(id) && !canEdit(id)) {
@@ -825,8 +825,8 @@ async function calendarToken() {
   return calToken;
 }
 async function sendInvites(a) {
-  const emails = [...new Set((a.audienceAll ? S.members.map(m => m.email) : a.audienceEmails).filter(e => e && e !== S.email))];
-  if (!emails.length) { toast('There are no other verified members to invite yet.', true); return; }
+  const emails = [...new Set((a.audienceAll ? S.members.map(m => m.email) : a.audienceEmails).filter(e => e && e !== S.email && !e.startsWith('device:')))];
+  if (!emails.length) { toast('There are no other members with Google accounts to invite by calendar. Everyone still sees the event in the app.', true); return; }
   toast('Opening Google Calendar permission…');
   const token = await calendarToken();
   const body = {
@@ -864,7 +864,7 @@ function newAnnouncement({ preselect = [] } = {}) {
         <div class="filter-row" style="margin-bottom:6px"><input id="pick-filter" type="search" placeholder="Filter names…" autocomplete="off" style="flex:1;height:38px;border:1px solid #cfd2d8;border-radius:8px;padding:0 10px">
           <select id="pick-skill" aria-label="Select by skill or availability" style="height:38px;border:1px solid #cfd2d8;border-radius:8px"><option value="">Select by…</option><option value="@help">Available to help</option><option value="@all">Everyone</option><option value="@none">Nobody</option>${[...new Set([...S.profiles.values()].flatMap(d => d.skills || []))].sort().map(k => `<option value="${esc(k)}">Skill: ${esc(k)}</option>`).join('')}</select></div>
         <div class="member-pick" id="member-pick">${others.length ? others.map(m => `<label data-n="${esc(memberLabel(m).toLowerCase())}" data-pid="${esc(m.personId || '')}"><input type="checkbox" name="who[]" value="${esc(m.email)}" ${preselect.includes(m.email) ? 'checked' : ''}> ${esc(memberLabel(m))}</label>`).join('') : '<p class="empty-note">No other verified members yet.</p>'}</div></div>
-      <div class="field check"><input id="f-invite" name="invite" type="checkbox" checked><label for="f-invite">Also email Google Calendar invitations (sent from your own Google Calendar)</label></div>`,
+      <div class="field check" ${S.isDevice ? 'hidden' : ''}><input id="f-invite" name="invite" type="checkbox" ${S.isDevice ? '' : 'checked'}><label for="f-invite">Also email Google Calendar invitations (sent from your own Google Calendar)</label></div>`,
     onOpen: () => {
       document.querySelectorAll('input[name=aud]').forEach(r => r.onchange = () => { $('#pick-wrap').hidden = document.querySelector('input[name=aud]:checked').value !== 'some'; });
       $('#pick-skill').onchange = e => { const v = e.target.value; if (!v) return;
@@ -891,7 +891,7 @@ function newAnnouncement({ preselect = [] } = {}) {
 const emptyCard = (ico, text, actions = '') => `<div class="empty-card"><svg class="ico" aria-hidden="true"><use href="#${ico}"/></svg><p>${text}</p>${actions}</div>`;
 function renderNews() {
   const body = $('#news-body');
-  if (!S.user) { body.innerHTML = emptyCard('i-news', 'Family announcements are for verified family members.', `<button class="btn primary" data-n="signin">Sign in with Google</button>`); return; }
+  if (!S.user) { body.innerHTML = emptyCard('i-news', 'Family announcements are for verified family members.', `<button class="btn primary" data-n="signin">Sign in</button>`); return; }
   if (!isMember() && !S.isAdmin) {
     body.innerHTML = emptyCard('i-me', S.myClaim ? `Thank you! Once the admin verifies you as <strong>${esc(S.myClaim.personName)}</strong>, you will see family announcements here.` :
       'Announcements are shared with verified family members. First show us who you are in the tree.', S.myClaim ? '' : `<button class="btn accent" data-n="findme">Find myself</button>`) + myReportsHTML();
@@ -966,14 +966,14 @@ function renderAdmin() {
   let h = `<div class="news-toolbar"><div class="tabs" role="group" aria-label="Admin sections">${tabs.map(([k, l]) => `<button data-tab="${k}" aria-pressed="${S.adminTab === k}">${l}</button>`).join('')}</div></div>`;
   if (S.adminTab === 'requests') {
     h += `<h2 class="section-title">“This is me” requests</h2><div class="admin-list">${S.claims.length ? S.claims.map(x => `
-      <div class="admin-item new"><div class="who">${esc(x.displayName || x.email)} <span class="what">${esc(x.email)}</span></div>
+      <div class="admin-item new"><div class="who">${esc(x.displayName || x.email)} <span class="what">${esc(idLabel(x.email))}</span></div>
         <div class="what">Says they are <strong>${esc(x.personName)}</strong>${P(x.personId) && P(P(x.personId).parentId) ? ` (child of ${esc(P(P(x.personId).parentId).name)})` : ''}</div>
         ${x.message ? `<p class="msg">${esc(x.message)}</p>` : ''}
         <div class="row"><button class="btn small success" data-approve="${esc(x.email)}"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Verify</button>
           <button class="btn small ghost" data-view="${esc(x.personId)}">View in tree</button>
           <button class="btn small danger" data-reject="${esc(x.email)}">Reject</button></div></div>`).join('') : '<p class="empty-note">No pending requests.</p>'}</div>
       <h2 class="section-title" style="margin-top:1.6rem">Offers to help others</h2><div class="admin-list">${S.helpReqs.length ? S.helpReqs.map(x => `
-      <div class="admin-item new"><div class="who">${esc(x.helperName || x.helperEmail)} <span class="what">${esc(x.helperEmail)}${P(x.helperPersonId) ? ' · ' + esc(P(x.helperPersonId).name) : ''}</span></div>
+      <div class="admin-item new"><div class="who">${esc(x.helperName || x.helperEmail)} <span class="what">${esc(idLabel(x.helperEmail))}${P(x.helperPersonId) ? ' · ' + esc(P(x.helperPersonId).name) : ''}</span></div>
         <div class="what">Wants to help <strong>${esc(x.personName)}</strong> add and edit their children</div>
         ${x.reason ? `<p class="msg">${esc(x.reason)}</p>` : ''}
         <div class="row"><button class="btn small success" data-happrove="${esc(x.id)}"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Approve</button>
@@ -984,20 +984,20 @@ function renderAdmin() {
     h += `<h2 class="section-title">News shared by the family</h2><div class="admin-list">${sorted.length ? sorted.map(r => `
       <div class="admin-item ${r.status === 'done' ? 'done' : 'new'}">
         <div class="who">${esc(REPORT_TYPES.find(t => t[0] === r.type)?.[1] || 'News')}${r.personName ? ' · about ' + esc(r.personName) : ''} <span class="${STATUS[r.status]?.[1] || 'badge'}">${STATUS[r.status]?.[0] || esc(r.status)}</span></div>
-        <div class="what">From ${esc(r.createdByName || r.createdByEmail)} (${esc(r.createdByEmail)})${r.createdAt ? ' · ' + esc(new Date(r.createdAt.seconds * 1000).toLocaleString()) : ''}</div>
+        <div class="what">From ${esc(r.createdByName || r.createdByEmail)} (${esc(idLabel(r.createdByEmail))})${r.createdAt ? ' · ' + esc(new Date(r.createdAt.seconds * 1000).toLocaleString()) : ''}</div>
         <p class="msg">${esc(r.message)}</p>
         <div class="row">
           ${r.status === 'new' ? `<button class="btn small ghost" data-rstatus="${r.id}" data-s="progress">Mark in progress</button>` : ''}
           ${r.status !== 'done' ? `<button class="btn small success" data-rstatus="${r.id}" data-s="done"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Mark done</button>` : `<button class="btn small ghost" data-rstatus="${r.id}" data-s="new">Reopen</button>`}
           ${r.personId && P(r.personId) ? `<button class="btn small ghost" data-view="${esc(r.personId)}">Open person</button>` : ''}
-          <a class="btn small ghost" href="mailto:${esc(r.createdByEmail)}?subject=${encodeURIComponent('Okalyashanu Family Tree: your news')}"><svg class="ico" aria-hidden="true"><use href="#i-mail"/></svg>Reply by email</a>
+          ${r.createdByEmail?.startsWith('device:') ? '' : `<a class="btn small ghost" href="mailto:${esc(r.createdByEmail)}?subject=${encodeURIComponent('Okalyashanu Family Tree: your news')}"><svg class="ico" aria-hidden="true"><use href="#i-mail"/></svg>Reply by email</a>`}
           <button class="btn small danger" data-rdel="${r.id}">Delete</button></div></div>`).join('') : '<p class="empty-note">No news yet.</p>'}</div>`;
   } else if (S.adminTab === 'elders') {
     h += eldersAdminHTML();
   } else {
     const ms = [...S.members].sort((a, b) => memberLabel(a).localeCompare(memberLabel(b)));
     h += `<h2 class="section-title">Verified family members</h2><p class="lead">To verify someone directly, open their node in the tree and choose “Link Google account”.</p><div class="admin-list">${ms.length ? ms.map(m => `
-      <div class="admin-item"><div class="who">${esc(m.displayName || m.email)} <span class="what">${esc(m.email)}</span></div>
+      <div class="admin-item"><div class="who">${esc(m.displayName || m.email)} <span class="what">${esc(idLabel(m.email))}</span></div>
         <div class="what">Verified as <strong>${esc(P(m.personId)?.name || m.personName || '(removed person)')}</strong></div>
         ${(m.helps || []).length ? `<div class="what">Helping:</div><div class="chips">${m.helps.map(hp => `<span class="chip">${esc(P(hp)?.name || hp)}<button data-unhelp="${esc(m.email)}" data-pid="${esc(hp)}" aria-label="Stop helping ${esc(P(hp)?.name || '')}">×</button></span>`).join('')}</div>` : ''}
         <div class="row"><button class="btn small ghost" data-view="${esc(m.personId)}">View in tree</button>
@@ -1072,14 +1072,14 @@ function eldersAdminHTML() {
     <h2 class="section-title">Recommendations</h2><div class="admin-list">${groups.length ? groups.map(([pid, ns]) => {
       const em = ownerEmailOf(pid);
       return `<div class="admin-item new"><div class="who">${esc(P(pid)?.name || ns[0].personName)} <span class="badge">${ns.length} recommendation${ns.length === 1 ? '' : 's'}</span></div>
-        <div class="what">${em ? `Verified account: ${esc(em)}` : '<strong>Not verified yet</strong>: they need to sign in and be verified (or use “Link Google account” on their node) before you can approve.'}</div>
+        <div class="what">${em ? `Verified account: ${esc(idLabel(em))}` : '<strong>Not verified yet</strong>: they need to sign in and be verified (or use “Link Google account” on their node) before you can approve.'}</div>
         ${ns.map(n => `<p class="msg"><strong>${esc(n.byName || n.byEmail)}</strong>${P(n.byPersonId) ? ` (${esc(P(n.byPersonId).name)})` : ''}: ${esc(n.reason)}</p>`).join('')}
         <div class="row"><button class="btn small success" data-eapprove="${esc(pid)}" ${em ? '' : 'disabled'}><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Approve as ${ELDER}</button>
           <button class="btn small ghost" data-view="${esc(pid)}">View in tree</button>
           <button class="btn small danger" data-edecline="${esc(pid)}">Decline</button></div></div>`;
     }).join('') : '<p class="empty-note">No recommendations waiting.</p>'}</div>
     <h2 class="section-title" style="margin-top:1.6rem">Current ${ELDER} (${list.length})</h2><div class="admin-list">${list.length ? list.map(([em, e]) => `
-      <div class="admin-item"><div class="who">${esc(P(e.personId)?.name || e.personName)} <span class="what">${esc(em)}</span></div>
+      <div class="admin-item"><div class="who">${esc(P(e.personId)?.name || e.personName)} <span class="what">${esc(idLabel(em))}</span></div>
         <div class="row"><button class="btn small ghost" data-view="${esc(e.personId)}">View in tree</button>
           <button class="btn small danger" data-eremove="${esc(em)}">Remove role</button></div></div>`).join('') : '<p class="empty-note">Nobody yet.</p>'}</div>`;
 }
@@ -1247,7 +1247,7 @@ function renderDashboard() {
     c += `<div class="chart"><h3>Where the family lives</h3><p class="cap">Top places</p>${barsHTML(tally(withProf, id => clean(prof(id).location).split(',')[0]), { filter: 'loc', max: 8, color: '#3d405b' })}</div>`;
     $('#dash-note').textContent = withProf.length < 20 ? 'The more relatives share their profile, the more useful these numbers become.' : '';
   } else {
-    c += `<div class="chart"><h3>Family statistics</h3><p class="cap">Ages, work, skills, professions and businesses</p><p class="empty-chart">Sign in and get verified as a family member to see who can help, who is looking for work, and the skills in the family.</p>${S.user ? '' : '<button class="btn primary small" data-b="signin">Sign in with Google</button>'}</div>`;
+    c += `<div class="chart"><h3>Family statistics</h3><p class="cap">Ages, work, skills, professions and businesses</p><p class="empty-chart">Sign in and get verified as a family member to see who can help, who is looking for work, and the skills in the family.</p>${S.user ? '' : '<button class="btn primary small" data-b="signin">Sign in</button>'}</div>`;
     $('#dash-note').textContent = '';
   }
   $('#charts').innerHTML = c;
@@ -1296,7 +1296,7 @@ function peopleMatches() {
 function opt(list, cur, all) { return `<option value="">${all}</option>` + list.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join(''); }
 function renderPeople() {
   const body = $('#people-body');
-  if (!S.user) { body.innerHTML = emptyCard('i-people', 'The family directory is for verified family members.', `<button class="btn primary" data-p="signin">Sign in with Google</button>`); return; }
+  if (!S.user) { body.innerHTML = emptyCard('i-people', 'The family directory is for verified family members.', `<button class="btn primary" data-p="signin">Sign in</button>`); return; }
   if (!canSeePhotos()) { body.innerHTML = emptyCard('i-me', S.myClaim ? `Once the admin verifies you as <strong>${esc(S.myClaim.personName)}</strong>, you can see and share profiles here.` : 'First show us who you are in the tree, then the admin will verify you.', S.myClaim ? '' : `<button class="btn primary" data-p="findme">Find myself</button>`); return; }
   const f = S.pf, ids = [...S.profiles.keys()].filter(id => S.persons.has(id));
   const allSkills = [...new Set([...SKILLS, ...ids.flatMap(id => prof(id).skills || [])])].sort();
@@ -1496,7 +1496,7 @@ async function sendMessage(text) {
 
 function renderChat() {
   const body = $('#chat-body');
-  if (!S.user) { body.innerHTML = emptyCard('i-chat', 'Chat is for verified family members.', `<button class="btn primary" data-c="signin">Sign in with Google</button>`); return; }
+  if (!S.user) { body.innerHTML = emptyCard('i-chat', 'Chat is for verified family members.', `<button class="btn primary" data-c="signin">Sign in</button>`); return; }
   if (!(S.isAdmin || S.myPersonId)) { body.innerHTML = emptyCard('i-me', S.myClaim ? `Once the admin verifies you as <strong>${esc(S.myClaim.personName)}</strong>, you can chat with relatives here.` : 'First show us who you are in the tree, then the admin will verify you.', S.myClaim ? '' : `<button class="btn primary" data-c="findme">Find myself</button>`); return; }
   if (!$('#chat-ui')) body.innerHTML = `<div class="chat" id="chat-ui"><aside class="chat-side" id="chat-side"></aside><section class="chat-main" id="chat-main"></section></div>`;
   renderChatSide(); renderChatMain();
@@ -1610,7 +1610,7 @@ let dashT; function rerenderData() { clearTimeout(dashT); dashT = setTimeout(() 
 function renderBanner() {
   const b = $('#onboard-banner');
   let h = '';
-  if (!S.user) h = `<span>Are you part of the <strong>Okalyashanu family</strong>? Sign in with Google, then find your own name to add your children and their photos.</span><button class="btn primary small" data-b="signin">Sign in</button>`;
+  if (!S.user) h = `<span>Are you part of the <strong>Okalyashanu family</strong>? Sign in (with Google, or without if you have no Google account), then find your own name to add your children and their photos.</span><button class="btn primary small" data-b="signin">Sign in</button>`;
   else if (!S.isAdmin && !S.myPersonId && S.ownerReady) {
     h = S.myClaim ? `<span>Thank you! Your request to be verified as <strong>${esc(S.myClaim.personName)}</strong> is waiting for the admin.</span>`
       : `<span>Welcome, <strong>${esc(S.user.displayName?.split(' ')[0] || 'family member')}</strong>! Please show us who you are: find <strong>your own name</strong> in the tree.</span><button class="btn accent small" data-b="findme">Find myself</button>`;
@@ -1625,7 +1625,38 @@ $('#onboard-banner').addEventListener('click', e => { const t = e.target.closest
 /* ================= auth & live feeds ================= */
 const provider = new GoogleAuthProvider();
 provider.setCustomParameters({ prompt: 'select_account' });
-async function signIn() {
+const idLabel = e => String(e || '').startsWith('device:') ? 'No Google account (signs in on their device)' : e;
+function signIn() {
+  formDialog({
+    title: 'Sign in', ok: 'Request access', hideOk: true,
+    html: `<p class="lead">Family members sign in to add children, share their profile, chat and see events.</p>
+      <button type="button" class="btn google" id="dlg-google" style="width:100%;min-height:48px;margin:12px 0"><svg class="ico" aria-hidden="true"><use href="#i-google"/></svg>Sign in with Google</button>
+      <div class="field check" style="margin-top:16px"><input id="f-nogoogle" name="nogoogle" type="checkbox"><label for="f-nogoogle">I do not have a Google account</label></div>
+      <div id="nog-wrap" hidden>
+        ${field({ name: 'devname', label: 'Your full name', max: 80, help: 'As it appears (or should appear) in the family tree' })}
+        <p class="lead" style="font-size:.85rem">This phone or computer becomes your key: you pick your name in the tree and the admin accepts you. After that, this device opens the app straight away, with no password. On another device you simply request access again.</p>
+      </div>`,
+    onOpen: () => {
+      $('#dlg-google').onclick = () => { $('#dialog').close(); signInGoogle(); };
+      const cb = $('#f-nogoogle'); cb.onchange = () => { $('#nog-wrap').hidden = !cb.checked; $('#dialog-ok').hidden = !cb.checked; if (cb.checked) $('#f-devname').focus(); };
+    },
+    onSubmit: async v => {
+      const name = clean(v.devname); if (!name) { toast('Please type your name', true); return false; }
+      try {
+        onboardShown = true;
+        const cred = await signInAnonymously(auth);
+        await updateProfile(cred.user, { displayName: name });
+        renderAccount();
+        toast(`Welcome, ${name.split(' ')[0]}! Now find your name in the tree`);
+        setTimeout(findMyself, 700);
+      } catch (e) {
+        if (e.code === 'auth/operation-not-allowed' || e.code === 'auth/admin-restricted-operation') { toast('Sign-in without Google is not switched on yet. Please ask the family admin.', true); return false; }
+        throw e;
+      }
+    }
+  });
+}
+async function signInGoogle() {
   try { await signInWithPopup(auth, provider); }
   catch (e) {
     if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment', 'auth/cancelled-popup-request'].includes(e.code)) await signInWithRedirect(auth, provider);
@@ -1639,7 +1670,7 @@ const stop = arr => { arr.forEach(u => u()); arr.length = 0; };
 let roleKey = '', onboardShown = false;
 onAuthStateChanged(auth, async user => {
   stop(unsubs); stop(roleUnsubs); roleKey = ''; stopPresence(); closeChatFeed(); S.chats = new Map(); S.presence = new Map(); S.chatOpen = null;
-  Object.assign(S, { user, email: user?.email?.toLowerCase() || null, isAdmin: false, isElder: false, myPersonId: null, helps: [], myClaim: null, ownerReady: false,
+  Object.assign(S, { user, isDevice: !!user?.isAnonymous, email: user ? (user.email?.toLowerCase() || 'device:' + user.uid) : null, isAdmin: false, isElder: false, myPersonId: null, helps: [], myClaim: null, ownerReady: false,
     members: [], annParts: {}, myReports: [], myHelpReqs: [], claims: [], helpReqs: [], reports: [] });
   S.ann = new Map(); S.thumbs = new Map(); S.fullPhotos = new Map(); calToken = null;
   if (S.email) {
@@ -1702,19 +1733,26 @@ function refreshAfterAuth() { renderAccount(); renderBanner(); updateBadges(); r
 
 function renderAccount() {
   const el = $('#account');
-  if (!S.user) { el.innerHTML = `<button class="btn google" id="signin"><svg class="ico" aria-hidden="true"><use href="#i-google"/></svg><span>Sign in with Google</span></button>`; $('#signin').onclick = signIn; return; }
+  if (!S.user) { el.innerHTML = `<button class="btn google" id="signin"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg><span>Sign in</span></button>`; $('#signin').onclick = signIn; return; }
   const u = S.user;
-  el.innerHTML = `<button class="user-chip" id="user-chip" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu for ${esc(u.displayName || u.email)}">
-      ${u.photoURL ? `<img class="avatar-img" src="${esc(u.photoURL)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-img" style="display:grid;place-items:center;background:var(--gold);color:#1D1D1F;font-weight:800">${esc(initials(u.displayName || u.email))}</span>`}
-      <span class="uname">${esc(u.displayName?.split(' ')[0] || u.email)}</span></button>`;
+  el.innerHTML = `<button class="user-chip" id="user-chip" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu for ${esc(u.displayName || u.email || 'family member')}">
+      ${u.photoURL ? `<img class="avatar-img" src="${esc(u.photoURL)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-img" style="display:grid;place-items:center;background:var(--gold);color:#1D1D1F;font-weight:800">${esc(initials(u.displayName || u.email || 'F M'))}</span>`}
+      <span class="uname">${esc(u.displayName?.split(' ')[0] || u.email || 'Me')}</span></button>`;
   $('#user-chip').onclick = e => { e.stopPropagation(); toggleMenu(); };
+}
+function confirmSignOut() {
+  const go = () => setPresence(false).finally(() => signOut(auth)).then(() => { setView('tree'); toast('Signed out'); });
+  if (!S.isDevice) return go();
+  formDialog({ title: 'Sign out of this device?', ok: 'Sign out', okClass: 'danger',
+    html: '<p>You signed in without a Google account, so this device is your key. If you sign out, you will need to <strong>request access again</strong> and wait for the admin to accept you.</p>',
+    onSubmit: go });
 }
 function toggleMenu() {
   const old = document.querySelector('.menu'); const chip = $('#user-chip');
   if (old) { old.remove(); chip?.setAttribute('aria-expanded', 'false'); return; }
   const u = S.user, m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu');
   const status = S.isAdmin ? '<span class="badge">Admin</span>' : S.isElder ? `<span class="badge green">Onkungulu Yezimo · ${esc(P(S.myPersonId)?.name || '')}</span>` : S.myPersonId ? `<span class="badge green">Verified · ${esc(P(S.myPersonId)?.name || '')}</span>` : S.myClaim ? '<span class="badge grey">Waiting for verification</span>' : '<span class="badge grey">Not yet verified</span>';
-  m.innerHTML = `<div class="menu-head"><strong>${esc(u.displayName || '')}</strong>${esc(u.email)}<div style="margin-top:.35rem">${status}</div></div>
+  m.innerHTML = `<div class="menu-head"><strong>${esc(u.displayName || '')}</strong>${S.isDevice ? 'Signed in on this device (no Google account)' : esc(u.email)}<div style="margin-top:.35rem">${status}</div></div>
     ${S.myPersonId ? `<button class="btn" role="menuitem" data-m="me"><svg class="ico" aria-hidden="true"><use href="#i-target"/></svg>Go to my node</button>` : ''}
     ${!S.myPersonId && !S.isAdmin && !S.myClaim ? `<button class="btn" role="menuitem" data-m="findme"><svg class="ico" aria-hidden="true"><use href="#i-me"/></svg>Find myself in the tree</button>` : ''}
     ${S.helps.filter(h => P(h)).map(h => `<button class="btn" role="menuitem" data-m="go" data-id="${h}"><svg class="ico" aria-hidden="true"><use href="#i-help"/></svg>Helping: ${esc(P(h).name)}</button>`).join('')}
@@ -1729,7 +1767,7 @@ function toggleMenu() {
   m.onclick = e => {
     const b = e.target.closest('[data-m]'); if (!b) return; m.remove();
     ({ me: () => reveal(S.myPersonId), go: () => reveal(b.dataset.id), findme: findMyself, news: () => setView('news'), chat: () => setView('chat'), profile: () => editProfile(S.myPersonId), admin: () => setView('admin'),
-       out: () => setPresence(false).finally(() => signOut(auth)).then(() => { setView('tree'); toast('Signed out'); }) })[b.dataset.m]?.();
+       out: confirmSignOut })[b.dataset.m]?.();
   };
 }
 document.addEventListener('click', e => { if (!e.target.closest('.menu')) document.querySelector('.menu')?.remove(); });

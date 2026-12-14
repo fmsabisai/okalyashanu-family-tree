@@ -37,7 +37,10 @@ function verify_(idToken) {
     method: 'post', contentType: 'application/json', payload: JSON.stringify({ idToken: idToken }), muteHttpExceptions: true });
   const j = JSON.parse(r.getContentText());
   const u = j.users && j.users[0];
-  if (!u || !u.email || !u.emailVerified) throw new Error('Your sign-in has expired. Please sign in again.');
+  if (!u) throw new Error('Your sign-in has expired. Please sign in again.');
+  // Relatives without Google sign in on their device (Firebase anonymous auth): id 'device:<uid>'.
+  if (!u.email && !(u.providerUserInfo && u.providerUserInfo.length)) return { email: 'device:' + u.localId, token: idToken };
+  if (!u.email || !u.emailVerified) throw new Error('Your sign-in has expired. Please sign in again.');
   return { email: u.email.toLowerCase(), token: idToken };
 }
 function fsGet_(user, path) {

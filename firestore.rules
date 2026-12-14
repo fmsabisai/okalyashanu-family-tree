@@ -3,9 +3,13 @@ service cloud.firestore {
   match /databases/{db}/documents {
 
     // ---------- identity ----------
-    function signedIn() { return request.auth != null && request.auth.token.email != null
-                                 && request.auth.token.email_verified == true; }
-    function email() { return request.auth.token.email.lower(); }
+    // Two ways in: a verified Google account, or a device sign-in (Firebase anonymous auth) for relatives
+    // without Google. A device user's id is 'device:<uid>' and only counts once the admin links it in /owners.
+    function isGoogle() { return request.auth != null && ('email' in request.auth.token)
+                                 && request.auth.token.email != null && request.auth.token.email_verified == true; }
+    function isDevice() { return request.auth != null && request.auth.token.firebase.sign_in_provider == 'anonymous'; }
+    function signedIn() { return isGoogle() || isDevice(); }
+    function email() { return isGoogle() ? request.auth.token.email.lower() : 'device:' + request.auth.uid; }
     // The only admin is whoever has a doc in /admins (write-locked: managed from the console only).
     function isAdmin() { return signedIn() && exists(/databases/$(db)/documents/admins/$(email())); }
     function hasLink() { return signedIn() && exists(/databases/$(db)/documents/owners/$(email())); }
@@ -158,7 +162,7 @@ service cloud.firestore {
     function okChat(d) { return d.keys().hasOnly(['members','names','lastText','lastAt','lastFrom','seen'])
        && (!('lastText' in d) || str(d.lastText, 200)); }
     match /chats/{cid} {
-      allow read: if signedIn() && request.auth.token.email in resource.data.members;
+      allow read: if (isGoogle() && request.auth.token.email in resource.data.members) || (isDevice() && ('device:' + request.auth.uid) in resource.data.members);
       allow create: if inFamily()
          && request.resource.data.members is list && request.resource.data.members.size() == 2
          && email() in request.resource.data.members
