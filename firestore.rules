@@ -11,6 +11,10 @@ service cloud.firestore {
     function hasLink() { return signedIn() && exists(/databases/$(db)/documents/owners/$(email())); }
     function link() { return get(/databases/$(db)/documents/owners/$(email())).data; }
     function isMember() { return hasLink(); }                       // verified family member
+    // "Onkungulu Yezimo": trusted family-knowledge keepers approved by the admin. They may add and
+    // edit any person (names, children, deceased details), profiles and photos. Deleting stays admin-only.
+    function isElder() { return signedIn() && exists(/databases/$(db)/documents/elders/$(email())); }
+    function isEditor() { return isAdmin() || isElder(); }
     // A member manages their own node, plus any node the admin approved them to help.
     function manages(id) { return hasLink() && (link().personId == id
                                  || (('helps' in link()) && id in link().helps)); }
@@ -21,16 +25,32 @@ service cloud.firestore {
     match /persons/{pid} {
       allow read: if true;
       // Members add children only under a node they manage.
-      allow create: if isAdmin() || (
+      allow create: if isEditor() || (
             manages(request.resource.data.parentId)
          && request.resource.data.keys().hasOnly(['name','note','parentId','order','createdAt','createdBy','updatedAt','updatedBy'])
          && validPerson(request.resource.data));
       // Members edit only the children of a node they manage (name + note). Deceased details: admin only.
-      allow update: if isAdmin() || (
-            manages(resource.data.parentId)
+      allow update: if isEditor() || (
+            (manages(resource.data.parentId) || manages(pid))
          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','note','updatedAt','updatedBy'])
          && validPerson(request.resource.data));
       allow delete: if isAdmin();
+    }
+
+    match /elders/{e} {
+      allow read: if signedIn() && (e == email() || isAdmin() || isMember());
+      allow write: if isAdmin();
+    }
+    // Recommendations of a relative to become Onkungulu Yezimo; the admin decides.
+    match /elderNominations/{nid} {
+      allow read: if isAdmin() || (signedIn() && resource.data.byEmail == email());
+      allow create: if isMember()
+         && request.resource.data.byEmail == email()
+         && nid == email() + '__' + request.resource.data.personId
+         && request.resource.data.keys().hasOnly(['personId','personName','reason','byEmail','byName','byPersonId','createdAt'])
+         && request.resource.data.personId is string
+         && str(request.resource.data.reason, 1000) && request.resource.data.reason.size() > 0;
+      allow delete: if isAdmin() || (signedIn() && resource.data.byEmail == email());
     }
 
     match /admins/{e} {
@@ -96,7 +116,7 @@ service cloud.firestore {
 
     // Small avatar thumbnails (full photos live privately in the admin's Google Drive).
     // Visible to verified members only; set by admin, the person themself, or the parent who manages them.
-    function canPhoto(pid) { return isAdmin() || manages(pid)
+    function canPhoto(pid) { return isEditor() || manages(pid)
         || (exists(/databases/$(db)/documents/persons/$(pid))
             && manages(get(/databases/$(db)/documents/persons/$(pid)).data.parentId)); }
     match /thumbs/{pid} {

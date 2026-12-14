@@ -47,7 +47,8 @@ function fsGet_(user, path) {
 }
 function access_(user) {
   if (user._acc) return user._acc;
-  const admin = !!fsGet_(user, 'admins/' + encodeURIComponent(user.email));
+  // Admins and approved Onkungulu Yezimo may manage photos of anyone.
+  const admin = !!fsGet_(user, 'admins/' + encodeURIComponent(user.email)) || !!fsGet_(user, 'elders/' + encodeURIComponent(user.email));
   const link = fsGet_(user, 'owners/' + encodeURIComponent(user.email));
   const helps = link && link.helps && link.helps.arrayValue && link.helps.arrayValue.values
     ? link.helps.arrayValue.values.map(function (v) { return v.stringValue; }) : [];

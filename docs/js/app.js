@@ -28,7 +28,7 @@ const S = {
   user: null, email: null, isAdmin: false, myPersonId: null, helps: [], myClaim: null, ownerReady: false,
   thumbs: new Map(), fullPhotos: new Map(),
   members: [], annParts: {}, ann: new Map(), myReports: [], myHelpReqs: [],
-  claims: [], helpReqs: [], reports: [], profiles: new Map(), vols: [], stats: {},
+  claims: [], helpReqs: [], reports: [], profiles: new Map(), vols: [], stats: {}, isElder: false, elders: new Map(), noms: [], myNoms: [],
   newsFilter: 'upcoming', adminTab: 'requests',
   settings: JSON.parse(localStorage.getItem('ft-settings') || '{}'),
 };
@@ -58,9 +58,10 @@ function dotHTML(id) {
 /* ================= permissions (mirror firestore.rules) ================= */
 const isMember = () => !!S.myPersonId;
 const manages = id => !!id && (S.myPersonId === id || S.helps.includes(id));
-const canAddChild = id => S.isAdmin || manages(id);
-const canEdit = id => S.isAdmin || manages(P(id)?.parentId);
-const canPhoto = id => S.isAdmin || manages(id) || manages(P(id)?.parentId);
+const isEditor = () => S.isAdmin || S.isElder;        // admin or approved Onkungulu Yezimo
+const canAddChild = id => isEditor() || manages(id);
+const canEdit = id => isEditor() || manages(id) || manages(P(id)?.parentId);
+const canPhoto = id => isEditor() || manages(id) || manages(P(id)?.parentId);
 const canSeePhotos = () => S.isAdmin || isMember();
 
 /* ================= toast ================= */
@@ -447,6 +448,7 @@ function openPanel(id) {
         ${S.myPersonId && S.myPersonId === p.parentId ? '<span class="p-tag gold">Your child</span>' : ''}
         ${helping ? '<span class="p-tag gold">You are helping</span>' : ''}
         ${id === S.rootId ? '<span class="p-tag">Family root</span>' : ''}
+        ${isElderPerson(id) ? '<span class="p-tag gold">Onkungulu Yezimo</span>' : ''}
       </div></div>`;
   if (dead) {
     h += `<section class="p-section"><h3>In loving memory</h3><div class="memorial-box">${CANDLE}<dl>
@@ -476,19 +478,23 @@ function openPanel(id) {
   if (!dead) h += profileSectionHTML(id);
   h += '<section class="p-section"><h3>Actions</h3><div class="actions">';
   if (canAddChild(id)) h += btn('add', 'primary', 'i-add', 'Add child');
-  if (canEdit(id)) h += btn('edit', 'ghost', 'i-edit', S.isAdmin ? 'Edit details' : 'Edit name');
+  if (canEdit(id)) h += btn('edit', 'ghost', 'i-edit', isEditor() ? 'Edit details' : 'Edit name');
   if (canPhoto(id)) h += btn('photo', 'ghost', 'i-camera', thumbOf(id) ? 'Change photo' : 'Add photo');
   if (canPhoto(id) && thumbOf(id)) h += btn('rmphoto', 'ghost', 'i-trash', 'Remove photo');
   h += btn('center', 'ghost', 'i-target', 'Show in tree');
   if (S.user && !S.isAdmin && !S.myPersonId && !S.myClaim && !dead) h += btn('claim', 'accent', 'i-me', 'This is me');
   if (isMember() && !manages(id) && !dead && !myHelpReq) h += btn('help', 'ghost', 'i-help', 'Help this person');
   if (S.user) h += btn('report', 'ghost', 'i-share', 'Share news about this person');
+  if (isMember() && !dead && !isElderPerson(id) && !myNomination(id) && id !== S.myPersonId) h += btn('elder', 'ghost', 'i-people', 'Recommend as Onkungulu Yezimo');
   if (S.isAdmin) {
     h += btn('link', 'ghost', 'i-link', 'Link Google account');
+    if (!dead && !isElderPerson(id)) h += btn('makeelder', 'ghost', 'i-people', 'Make Onkungulu Yezimo');
+    if (isElderPerson(id)) h += btn('unelder', 'ghost', 'i-people', 'Remove Onkungulu Yezimo role');
     if (id !== S.rootId) h += btn('delete', 'danger', 'i-trash', 'Delete');
   }
   h += '</div>';
   if (!S.user) h += `<p class="perm-note">Sign in with Google and find your own name to add and edit your children.</p>`;
+  else if (myNomination(id) && !isElderPerson(id)) h += `<p class="perm-note">You recommended <strong>${esc(p.name)}</strong> as Onkungulu Yezimo. The admin will decide.</p>`;
   else if (myHelpReq) h += `<p class="perm-note">Your offer to help <strong>${esc(p.name)}</strong> is waiting for the admin's approval.</p>`;
   else if (!S.isAdmin && !canAddChild(id) && !canEdit(id)) {
     h += `<p class="perm-note">${S.myPersonId ? 'You can add and edit your own children. Use “Help this person” to assist someone who is not comfortable with computers.' :
@@ -517,7 +523,9 @@ $('#panel').addEventListener('click', e => {
   if (!act) return;
   ({ add: () => addChild(id), edit: () => editPerson(id), center: () => { openBranch(id); },
      claim: () => claimPerson(id), link: () => linkAccount(id), delete: () => deletePerson(id),
-     help: () => offerHelp(id), report: () => shareNews(id), photo: () => pickPhoto(id), rmphoto: () => removePhoto(id), profile: () => editProfile(id) })[act.dataset.act]?.();
+     help: () => offerHelp(id), report: () => shareNews(id), photo: () => pickPhoto(id), rmphoto: () => removePhoto(id), profile: () => editProfile(id), elder: () => recommendElder(id),
+     makeelder: () => approveElder(id).catch(e => toast(friendlyError(e), true)),
+     unelder: () => { const em = [...S.elders.entries()].find(([, e]) => e.personId === id)?.[0]; if (em) deleteDoc(doc(db, 'elders', em)).then(() => toast('Role removed'), e => toast(friendlyError(e), true)); } })[act.dataset.act]?.();
 });
 (() => { let y0 = null; const p = $('#panel');
   p.addEventListener('touchstart', e => { y0 = p.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
@@ -580,7 +588,7 @@ function editPerson(id) {
   const fields = [{ name: 'name', label: 'Full name', value: p.name, required: true, max: 80 },
                   { name: 'note', label: 'Notes (optional)', type: 'textarea', value: p.note || '' }];
   let after = '';
-  if (S.isAdmin) {
+  if (isEditor()) {
     after = `<div class="field check"><input id="f-deceased" name="deceased" type="checkbox" ${p.deceased ? 'checked' : ''}>
         <label for="f-deceased">† This person has passed away</label></div>
       <div class="memorial-fields" id="mem-fields" ${p.deceased ? '' : 'hidden'}>
@@ -595,7 +603,7 @@ function editPerson(id) {
     onSubmit: async v => {
       const name = clean(v.name); if (!name) return false;
       const data = { name, note: (v.note || '').trim(), updatedAt: serverTimestamp(), updatedBy: S.user.uid };
-      if (S.isAdmin) {
+      if (isEditor()) {
         if (v.deceased) Object.assign(data, { deceased: true, deathDate: v.deathDate || '', burialDate: v.burialDate || '', burialPlace: clean(v.burialPlace) });
         else if (p.deceased) Object.assign(data, { deceased: deleteField(), deathDate: deleteField(), burialDate: deleteField(), burialPlace: deleteField() });
       }
@@ -951,7 +959,7 @@ $('#news-body').addEventListener('click', async e => {
 function renderAdmin() {
   if (!S.isAdmin) { $('#admin-body').innerHTML = emptyCard('i-shield', 'Only the family admin can open this page.'); return; }
   const openReports = S.reports.filter(r => r.status !== 'done');
-  const tabs = [['requests', `Requests (${S.claims.length + S.helpReqs.length})`], ['news', `Family news (${openReports.length})`], ['members', `Members (${S.members.length})`]];
+  const tabs = [['requests', `Requests (${S.claims.length + S.helpReqs.length})`], ['news', `Family news (${openReports.length})`], ['elders', `Onkungulu Yezimo (${nominationsByPerson().length})`], ['members', `Members (${S.members.length})`]];
   let h = `<div class="news-toolbar"><div class="tabs" role="group" aria-label="Admin sections">${tabs.map(([k, l]) => `<button data-tab="${k}" aria-pressed="${S.adminTab === k}">${l}</button>`).join('')}</div></div>`;
   if (S.adminTab === 'requests') {
     h += `<h2 class="section-title">“This is me” requests</h2><div class="admin-list">${S.claims.length ? S.claims.map(x => `
@@ -981,6 +989,8 @@ function renderAdmin() {
           ${r.personId && P(r.personId) ? `<button class="btn small ghost" data-view="${esc(r.personId)}">Open person</button>` : ''}
           <a class="btn small ghost" href="mailto:${esc(r.createdByEmail)}?subject=${encodeURIComponent('Okalyashanu Family Tree: your news')}"><svg class="ico" aria-hidden="true"><use href="#i-mail"/></svg>Reply by email</a>
           <button class="btn small danger" data-rdel="${r.id}">Delete</button></div></div>`).join('') : '<p class="empty-note">No news yet.</p>'}</div>`;
+  } else if (S.adminTab === 'elders') {
+    h += eldersAdminHTML();
   } else {
     const ms = [...S.members].sort((a, b) => memberLabel(a).localeCompare(memberLabel(b)));
     h += `<h2 class="section-title">Verified family members</h2><p class="lead">To verify someone directly, open their node in the tree and choose “Link Google account”.</p><div class="admin-list">${ms.length ? ms.map(m => `
@@ -1012,9 +1022,70 @@ $('#admin-body').addEventListener('click', async e => {
     else if (d.rstatus) { await updateDoc(doc(db, 'reports', d.rstatus), { status: d.s }); }
     else if (d.rdel) { await deleteDoc(doc(db, 'reports', d.rdel)); toast('Deleted'); }
     else if (d.unhelp) { await updateDoc(doc(db, 'owners', d.unhelp), { helps: arrayRemove(d.pid) }); toast('Helper access removed'); }
+    else if (d.eapprove) await approveElder(d.eapprove);
+    else if (d.edecline) await declineElder(d.edecline);
+    else if (d.eremove) { await deleteDoc(doc(db, 'elders', d.eremove)); toast('Role removed'); }
     else if (d.unlink) { await deleteDoc(doc(db, 'owners', d.unlink)); toast('Access removed'); }
   } catch (err) { toast(friendlyError(err), true); } finally { t.disabled = false; }
 });
+
+/* ================= Onkungulu Yezimo (family-knowledge keepers) ================= */
+const ELDER = 'Onkungulu Yezimo';
+const isElderPerson = pid => [...S.elders.values()].some(e => e.personId === pid);
+const myNomination = pid => S.myNoms.find(n => n.personId === pid);
+function nominationsByPerson() {
+  const g = new Map();
+  for (const n of S.noms) { if (!g.has(n.personId)) g.set(n.personId, []); g.get(n.personId).push(n); }
+  return [...g.entries()].filter(([pid]) => !isElderPerson(pid)).sort((a, b) => b[1].length - a[1].length);
+}
+function recommendElder(id) {
+  const p = P(id);
+  formDialog({
+    title: `Recommend ${p.name} as ${ELDER}`, ok: 'Send recommendation',
+    html: `<p class="lead"><strong>${ELDER}</strong> are relatives who know the family very well. Once the admin approves them, they can add and correct names, children, deaths and profiles for the whole family, with young relatives helping them on the phone or computer if needed.</p>`,
+    fields: [{ name: 'reason', label: `Why should ${p.name.split(' ')[0]} be ${ELDER}?`, type: 'textarea', rows: 4, max: 1000, required: true, help: 'e.g. knows all the branches and elders, keeps track of births and funerals' }],
+    onSubmit: async v => {
+      const reason = String(v.reason || '').trim(); if (!reason) return false;
+      await setDoc(doc(db, 'elderNominations', `${S.email}__${id}`), { personId: id, personName: p.name, reason, byEmail: S.email, byName: S.user.displayName || '', byPersonId: S.myPersonId || '', createdAt: serverTimestamp() });
+      toast(`Thank you! Your recommendation of ${p.name} was sent to the admin`);
+    }
+  });
+}
+async function approveElder(pid) {
+  const em = ownerEmailOf(pid), p = P(pid);
+  if (!em) return toast(`${p?.name || 'This person'} must sign in and be verified first (or link their Google account).`, true);
+  await setDoc(doc(db, 'elders', em), { personId: pid, personName: p?.name || '', approvedAt: serverTimestamp() });
+  await Promise.all(S.noms.filter(n => n.personId === pid).map(n => deleteDoc(doc(db, 'elderNominations', n.id))));
+  toast(`${p?.name || em} is now ${ELDER}`);
+}
+async function declineElder(pid) {
+  await Promise.all(S.noms.filter(n => n.personId === pid).map(n => deleteDoc(doc(db, 'elderNominations', n.id))));
+  toast('Recommendation declined');
+}
+function eldersAdminHTML() {
+  const groups = nominationsByPerson();
+  const list = [...S.elders.entries()].sort((a, b) => (a[1].personName || '').localeCompare(b[1].personName || ''));
+  return `<p class="lead">${ELDER} can add and edit any person (names, children, deaths and burials), profiles and photos. Only you can delete people, verify members and approve ${ELDER}.</p>
+    <h2 class="section-title">Recommendations</h2><div class="admin-list">${groups.length ? groups.map(([pid, ns]) => {
+      const em = ownerEmailOf(pid);
+      return `<div class="admin-item new"><div class="who">${esc(P(pid)?.name || ns[0].personName)} <span class="badge">${ns.length} recommendation${ns.length === 1 ? '' : 's'}</span></div>
+        <div class="what">${em ? `Verified account: ${esc(em)}` : '<strong>Not verified yet</strong>: they need to sign in and be verified (or use “Link Google account” on their node) before you can approve.'}</div>
+        ${ns.map(n => `<p class="msg"><strong>${esc(n.byName || n.byEmail)}</strong>${P(n.byPersonId) ? ` (${esc(P(n.byPersonId).name)})` : ''}: ${esc(n.reason)}</p>`).join('')}
+        <div class="row"><button class="btn small success" data-eapprove="${esc(pid)}" ${em ? '' : 'disabled'}><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Approve as ${ELDER}</button>
+          <button class="btn small ghost" data-view="${esc(pid)}">View in tree</button>
+          <button class="btn small danger" data-edecline="${esc(pid)}">Decline</button></div></div>`;
+    }).join('') : '<p class="empty-note">No recommendations waiting.</p>'}</div>
+    <h2 class="section-title" style="margin-top:1.6rem">Current ${ELDER} (${list.length})</h2><div class="admin-list">${list.length ? list.map(([em, e]) => `
+      <div class="admin-item"><div class="who">${esc(P(e.personId)?.name || e.personName)} <span class="what">${esc(em)}</span></div>
+        <div class="row"><button class="btn small ghost" data-view="${esc(e.personId)}">View in tree</button>
+          <button class="btn small danger" data-eremove="${esc(em)}">Remove role</button></div></div>`).join('') : '<p class="empty-note">Nobody yet.</p>'}</div>`;
+}
+function eldersCardHTML() {
+  const list = [...S.elders.values()].filter(e => S.persons.has(e.personId));
+  return `<div class="chart"><h3>${ELDER}</h3><p class="cap">Relatives who know the family well and keep the tree accurate</p>
+    ${list.length ? `<div class="kids">${list.map(e => `<button class="kid" data-elder-open="${esc(e.personId)}">${dotHTML(e.personId)}<span class="nm">${esc(P(e.personId).name)}</span></button>`).join('')}</div>`
+      : '<p class="empty-chart">Nobody yet. Know someone who knows the family very well? Open their name in the tree and choose “Recommend as Onkungulu Yezimo”.</p>'}</div>`;
+}
 
 /* ================= views & badges ================= */
 /* ================= profiles (self-shared, members only) ================= */
@@ -1169,6 +1240,7 @@ function renderDashboard() {
     c += `<div class="chart"><h3>Professions</h3><p class="cap">Engineers, doctors, teachers and more</p>${barsHTML(tally(withProf, id => prof(id).profession), { filter: 'profession', max: 10, color: '#5b8def' })}</div>`;
     c += `<div class="chart"><h3>Help on offer</h3><p class="cap">Relatives available to help with…</p>${barsHTML(tally(withProf.filter(id => prof(id).availableToHelp), id => prof(id).helpWith), { filter: 'help', max: 8, color: '#1d6b45' })}</div>`;
     c += `<div class="chart"><h3>Businesses</h3><p class="cap">Family-owned businesses by type</p>${barsHTML(tally(withProf, id => prof(id).businessType), { filter: 'btype', max: 8, color: '#b5245f' })}</div>`;
+    c += eldersCardHTML();
     c += `<div class="chart"><h3>Where the family lives</h3><p class="cap">Top places</p>${barsHTML(tally(withProf, id => clean(prof(id).location).split(',')[0]), { filter: 'loc', max: 8, color: '#3d405b' })}</div>`;
     $('#dash-note').textContent = withProf.length < 20 ? 'The more relatives share their profile, the more useful these numbers become.' : '';
   } else {
@@ -1193,6 +1265,7 @@ function applyDashFilter(f, v) {
 }
 $('#view-tree').addEventListener('click', e => {
   const b = e.target.closest('[data-f]'); if (b) return applyDashFilter(b.dataset.f, b.dataset.v);
+  const eo = e.target.closest('[data-elder-open]'); if (eo) return reveal(eo.dataset.elderOpen);
   if (e.target.closest('#charts [data-b=signin]')) signIn();
 });
 
@@ -1251,7 +1324,7 @@ function renderPeople() {
 }
 function personCard(id, i) {
   const p = P(id), d = prof(id), a = ageOf(id);
-  const flags = [d.seekingJob ? '<span class="chip pink">Looking for work</span>' : '', d.availableToHelp ? '<span class="chip green">Available to help</span>' : '', d.employment === 'unemployed' ? '<span class="chip">Unemployed</span>' : '', S.myPersonId === id ? '<span class="chip gold">You</span>' : '', ownerEmailOf(id) && isOnline(ownerEmailOf(id)) ? '<span class="chip green">● Online</span>' : ''].join('');
+  const flags = [d.seekingJob ? '<span class="chip pink">Looking for work</span>' : '', d.availableToHelp ? '<span class="chip green">Available to help</span>' : '', d.employment === 'unemployed' ? '<span class="chip">Unemployed</span>' : '', S.myPersonId === id ? '<span class="chip gold">You</span>' : '', isElderPerson(id) ? '<span class="chip gold">Onkungulu Yezimo</span>' : '', ownerEmailOf(id) && isOnline(ownerEmailOf(id)) ? '<span class="chip green">● Online</span>' : ''].join('');
   return `<article class="pcard" style="animation-delay:${Math.min(i * 25, 400)}ms">
     <div class="pcard-h">${dotHTML(id)}<div><b>${esc(p.name)}</b><small>${[a != null ? a + ' yrs' : '', d.location].filter(Boolean).map(esc).join(' · ') || 'Generation ' + ((S.depth.get(id) || 0) + 1)}</small></div></div>
     ${flags ? `<div class="chips">${flags}</div>` : ''}
@@ -1522,7 +1595,7 @@ function updateBadges() {
   const seen = +localStorage.getItem('ft-news-seen') || 0;
   const unseen = [...S.ann.values()].filter(a => a.createdByEmail !== S.email && (a.createdAt?.toMillis?.() || 0) > seen).length;
   const nb = $('#news-badge'); nb.hidden = !unseen || S.view === 'news'; nb.textContent = unseen;
-  const pending = S.claims.length + S.helpReqs.length + S.reports.filter(r => r.status === 'new').length;
+  const pending = S.claims.length + S.helpReqs.length + S.reports.filter(r => r.status === 'new').length + nominationsByPerson().length;
   const ab = $('#admin-badge'); ab.hidden = !pending; ab.textContent = pending;
   $('#nav-admin').hidden = !S.isAdmin;
   updateChatBadge();
@@ -1563,7 +1636,7 @@ const stop = arr => { arr.forEach(u => u()); arr.length = 0; };
 let roleKey = '', onboardShown = false;
 onAuthStateChanged(auth, async user => {
   stop(unsubs); stop(roleUnsubs); roleKey = ''; stopPresence(); closeChatFeed(); S.chats = new Map(); S.presence = new Map(); S.chatOpen = null;
-  Object.assign(S, { user, email: user?.email?.toLowerCase() || null, isAdmin: false, myPersonId: null, helps: [], myClaim: null, ownerReady: false,
+  Object.assign(S, { user, email: user?.email?.toLowerCase() || null, isAdmin: false, isElder: false, myPersonId: null, helps: [], myClaim: null, ownerReady: false,
     members: [], annParts: {}, myReports: [], myHelpReqs: [], claims: [], helpReqs: [], reports: [] });
   S.ann = new Map(); S.thumbs = new Map(); S.fullPhotos = new Map(); calToken = null;
   if (S.email) {
@@ -1577,6 +1650,11 @@ onAuthStateChanged(auth, async user => {
       startRoleFeeds(); refreshAfterAuth();
       if (!S.isAdmin && !S.myPersonId && !S.myClaim && !onboardShown && S.rootId) { onboardShown = true; setTimeout(findMyself, 900); }
     }, () => { S.ownerReady = true; refreshAfterAuth(); }));
+    unsubs.push(onSnapshot(doc(db, 'elders', S.email), s => {
+      const was = S.isElder; S.isElder = s.exists();
+      if (S.isElder && !was && S.ownerReady) toast('You are now Onkungulu Yezimo: you can add and edit details for the whole family');
+      if (was !== S.isElder) { renderAccount(); refreshPanel(); }
+    }, () => {}));
     unsubs.push(onSnapshot(query(collection(db, 'reports'), where('createdByEmail', '==', S.email)), s => { S.myReports = s.docs.map(d => ({ id: d.id, ...d.data() })); rerenderViews(); }, () => {}));
     unsubs.push(onSnapshot(query(collection(db, 'helpRequests'), where('helperEmail', '==', S.email)), s => { S.myHelpReqs = s.docs.map(d => ({ id: d.id, ...d.data() })); refreshPanel(); }, () => {}));
     toast(`Welcome, ${user.displayName?.split(' ')[0] || 'there'}${S.isAdmin ? ' (admin)' : ''}`);
@@ -1587,7 +1665,7 @@ onAuthStateChanged(auth, async user => {
 function startRoleFeeds() {
   const key = `${S.isAdmin}|${!!S.myPersonId}`;
   if (key === roleKey) return;
-  roleKey = key; stop(roleUnsubs); S.ann = new Map(); S.annParts = {}; S.profiles = new Map(); S.vols = [];
+  roleKey = key; stop(roleUnsubs); S.elders = new Map(); S.noms = []; S.myNoms = []; S.ann = new Map(); S.annParts = {}; S.profiles = new Map(); S.vols = [];
   stopPresence(); closeChatFeed(); S.presence = new Map(); S.chats = new Map(); S.chatFirst = true; S.chatOpen = null; updateChatBadge();
   rerenderData();
   if (!S.isAdmin && !S.myPersonId) { renderOnline(); return; }
@@ -1596,6 +1674,9 @@ function startRoleFeeds() {
   roleUnsubs.push(onSnapshot(collection(db, 'presence'), s => { S.presence = new Map(s.docs.map(d => [d.id, d.data({ serverTimestamps: 'estimate' })])); renderOnline(); if (S.view === 'chat') { renderChatSide(); const h = $('#chat-main .chat-h small'); if (h && S.chatOpen) { const em = S.chatOpen.split('__').find(x => x !== S.email); h.textContent = lastSeenText(em); h.classList.toggle('is-on', isOnline(em)); } } if (S.view === 'people') renderPeople(); }, err));
   roleUnsubs.push(onSnapshot(query(collection(db, 'chats'), where('members', 'array-contains', S.email)), onChats, err));
   startPresence();
+  roleUnsubs.push(onSnapshot(collection(db, 'elders'), s => { S.elders = new Map(s.docs.map(d => [d.id, d.data()])); rerenderData(); rerenderViews(); }, err));
+  if (S.isAdmin) roleUnsubs.push(onSnapshot(collection(db, 'elderNominations'), s => { S.noms = s.docs.map(d => ({ id: d.id, ...d.data() })); rerenderViews(); }, err));
+  else roleUnsubs.push(onSnapshot(query(collection(db, 'elderNominations'), where('byEmail', '==', S.email)), s => { S.myNoms = s.docs.map(d => ({ id: d.id, ...d.data() })); refreshPanel(); }, err));
   roleUnsubs.push(onSnapshot(collection(db, 'profiles'), s => { S.profiles = new Map(s.docs.map(d => [d.id, d.data()])); rerenderData(); }, err));
   roleUnsubs.push(onSnapshot(collection(db, 'volunteers'), s => { S.vols = s.docs.map(d => ({ id: d.id, ...d.data() })); if (S.view === 'news') renderNews(); }, err));
   roleUnsubs.push(onSnapshot(collection(db, 'owners'), s => { S.members = s.docs.map(d => ({ email: d.id, ...d.data() })); rerenderViews(); }, err));
@@ -1629,7 +1710,7 @@ function toggleMenu() {
   const old = document.querySelector('.menu'); const chip = $('#user-chip');
   if (old) { old.remove(); chip?.setAttribute('aria-expanded', 'false'); return; }
   const u = S.user, m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu');
-  const status = S.isAdmin ? '<span class="badge">Admin</span>' : S.myPersonId ? `<span class="badge green">Verified · ${esc(P(S.myPersonId)?.name || '')}</span>` : S.myClaim ? '<span class="badge grey">Waiting for verification</span>' : '<span class="badge grey">Not yet verified</span>';
+  const status = S.isAdmin ? '<span class="badge">Admin</span>' : S.isElder ? `<span class="badge green">Onkungulu Yezimo · ${esc(P(S.myPersonId)?.name || '')}</span>` : S.myPersonId ? `<span class="badge green">Verified · ${esc(P(S.myPersonId)?.name || '')}</span>` : S.myClaim ? '<span class="badge grey">Waiting for verification</span>' : '<span class="badge grey">Not yet verified</span>';
   m.innerHTML = `<div class="menu-head"><strong>${esc(u.displayName || '')}</strong>${esc(u.email)}<div style="margin-top:.35rem">${status}</div></div>
     ${S.myPersonId ? `<button class="btn" role="menuitem" data-m="me"><svg class="ico" aria-hidden="true"><use href="#i-target"/></svg>Go to my node</button>` : ''}
     ${!S.myPersonId && !S.isAdmin && !S.myClaim ? `<button class="btn" role="menuitem" data-m="findme"><svg class="ico" aria-hidden="true"><use href="#i-me"/></svg>Find myself in the tree</button>` : ''}
