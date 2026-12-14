@@ -368,3 +368,4 @@ html.hc #splash { background: #000; }
 .candle .flame { transform-box: fill-box; transform-origin: 50% 100%; animation: flicker 1.4s ease-in-out infinite; }
 @keyframes flicker { 0%,100% { transform: scale(1) rotate(-2deg); } 30% { transform: scale(1.08,.94) rotate(2deg); } 60% { transform: scale(.94,1.06) rotate(-1deg); } }
 .splash-word, .splash-tag { text-shadow: 0 2px 14px rgba(40,30,110,.55); }
+.tile:has(.tag) { padding-top: 38px; }
