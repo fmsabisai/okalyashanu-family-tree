@@ -450,6 +450,72 @@ segno.make(APP, error='m').save(str(OUT / 'okalyashanu-qr.png'), scale=20, borde
 segno.make(APK, error='m').save(str(OUT / 'okalyashanu-android-qr.png'), scale=20, border=2, dark='#16181d')
 print('QR card done')
 
+# ------------------------------------------------------------------ Explainer cards (PNG, 1080x1350, for WhatsApp groups)
+CARD_CSS = """html,body{margin:0;width:1080px;height:1350px;background:#fff;font-family:Inter,sans-serif;color:#16181d;overflow:hidden}
+.k{position:relative;height:1350px;display:flex;flex-direction:column}
+.top{display:flex;align-items:center;gap:20px;padding:56px 70px 0}.top img{width:92px;height:92px}
+.brand{font-weight:800;letter-spacing:.2em;font-size:26px}.brand small{display:block;letter-spacing:.02em;font-weight:500;color:#5b6070;font-size:22px;margin-top:4px}
+h1{font-size:76px;line-height:1.02;letter-spacing:-.03em;margin:44px 70px 16px;font-weight:800}h1 em{font-style:normal;color:#1d6b45}
+.lead{font-size:31px;line-height:1.4;color:#3d4250;margin:0 70px 34px}
+.rows{margin:0 70px;display:flex;flex-direction:column;gap:20px}
+.r{display:flex;gap:24px;align-items:center}.ic{flex:none;width:84px;height:84px;border-radius:24px;display:grid;place-items:center;font-size:44px;background:#f1f8f3}
+.r>div>b{display:block;font-size:33px;letter-spacing:-.01em}.r span{font-size:26px;color:#5b6070;line-height:1.35}
+.foot{margin-top:auto;background:#1d6b45;color:#fff;display:flex;align-items:center;gap:30px;padding:34px 70px}
+.foot .q{width:150px;height:150px;background:#fff;padding:10px;border-radius:14px;flex:none}
+.foot b{font-size:34px;display:block}.foot span{font-size:25px;opacity:.9;line-height:1.4;display:block;margin-top:6px}.foot u{text-decoration:none;font-weight:700;color:#ffe08a}
+.story{margin:0 70px;background:#fbf6e9;border:2px solid #f0dfae;border-radius:28px;padding:26px 34px;font-size:28px;line-height:1.42}
+.story .tag{display:inline-block;background:#e0a521;color:#fff;font-weight:700;font-size:20px;letter-spacing:.08em;padding:6px 14px;border-radius:99px;margin-bottom:12px}
+.grid{margin:30px 70px 0;display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.g{border:2px solid #e3e4e8;border-radius:24px;padding:18px 24px}.g>b{display:block;font-size:28px;margin:0 0 4px}.g span{font-size:23px;color:#5b6070;line-height:1.35}
+.steps{margin:10px 70px 0;display:flex;flex-direction:column;gap:34px}
+.s{display:flex;gap:24px;align-items:flex-start}.n{flex:none;width:70px;height:70px;border-radius:50%;background:#1d6b45;color:#fff;font-weight:800;font-size:36px;display:grid;place-items:center}
+.s>div>b{display:block;font-size:34px;margin-top:4px}.s span{font-size:26px;color:#5b6070;line-height:1.38}
+.note{margin:44px 70px 0;display:grid;grid-template-columns:1fr 1fr;gap:18px}.note div{background:#f4f5f7;border-radius:22px;padding:20px 24px;font-size:23px;line-height:1.38;color:#3d4250}.note b{color:#16181d;font-size:25px}"""
+def card_top(sub='Family Tree · Family Network'):
+    return f'<div class="top"><img src="{LOGO}"><div class="brand">OKALYASHANU<small>{sub}</small></div></div>'
+def card_foot(title='Join the family network', line=None):
+    line = line or f'Open <u>{APP_SHORT}</u> or scan the code.<br>Profiles are seen only by verified family members.'
+    return f'<div class="foot"><img class="q" src="{qr_svg(APP)}"><div><b>{title}</b><span>{line}</span></div></div>'
+CARDS = {
+ 'card-1-what-is-okalyashanu': f'''{card_top()}
+<h1>More than a family tree.<br><em>Our family network.</em></h1>
+<p class="lead">One place where relatives know each other, find each other, and help each other.</p>
+<div class="rows">
+<div class="r"><div class="ic">🌳</div><div><b>Who is who</b><span>The whole family, 9 generations, and how we are related.</span></div></div>
+<div class="r"><div class="ic">🛠️</div><div><b>Who can do what</b><span>Skills and professions: plumber, nurse, builder, teacher, mechanic…</span></div></div>
+<div class="r"><div class="ic">💼</div><div><b>Work in the family</b><span>Relatives looking for work meet relatives with businesses and jobs.</span></div></div>
+<div class="r"><div class="ic">🤝</div><div><b>Help each other</b><span>Childcare, transport, repairs, tutoring: as a favour or for an agreed fee.</span></div></div>
+<div class="r"><div class="ic">💬</div><div><b>Stay connected</b><span>Chat, weddings, funerals and gatherings, with tasks to volunteer for.</span></div></div>
+</div>{card_foot()}''',
+ 'card-2-family-helping-family': f'''{card_top()}
+<h1>Family helping <em>family.</em></h1>
+<div class="story"><span class="tag">FOR EXAMPLE</span><br>👩‍👧 A mother works full time and needs someone to look after her small children.<br>
+🧑‍🎓 A cousin is on holiday or <b>looking for work</b>, and listed <b>“available to help: childcare”</b>.<br>
+📞 She finds him in the app, calls him, and they agree a fee.<br>
+<b style="color:#1d6b45">She gets help she trusts. He earns money. The money stays in the family.</b></div>
+<div class="grid">
+<div class="g"><b>🔎 Need help?</b><span>Search <i>People</i> for a skill, or “available to help”.</span></div>
+<div class="g"><b>🙋 Looking for work?</b><span>Tick “Looking for work” in your profile.</span></div>
+<div class="g"><b>🏪 Own a business?</b><span>List it, and give family the first chance.</span></div>
+<div class="g"><b>🧰 Have a skill?</b><span>Add it, so relatives know to call you.</span></div>
+</div>{card_foot('Add your profile & skills today')}''',
+ 'card-3-how-to-join': f'''{card_top()}
+<h1>Join in<br><em>3 simple steps.</em></h1>
+<div class="steps">
+<div class="s"><div class="n">1</div><div><b>Open the app</b><span>Scan the code below or open {APP_SHORT}</span></div></div>
+<div class="s"><div class="n">2</div><div><b>Sign in</b><span>With Google, or tick <b>“I do not have a Google account”</b>: no password needed.</span></div></div>
+<div class="s"><div class="n">3</div><div><b>Find your name → “This is me”</b><span>The admin verifies you. Then add your children, your skills and your work.</span></div></div>
+</div>
+<div class="note"><div><b>📱 Install it</b><br>Android: download the app from the guides page. iPhone/iPad: Safari → Share → <i>Add to Home Screen</i>.</div>
+<div><b>👵 Not good with phones?</b><br>Ask a relative to be your <b>helper</b>. Just phone them, and they update the app for you.</div></div>
+{card_foot('Guides & Android app', f'<u>{APP_SHORT}/guide</u><br>Step-by-step guides and ready WhatsApp messages.')}''',
+}
+for name, body in CARDS.items():
+    (TMP / f'{name}.html').write_text(f'<!DOCTYPE html><html><head><meta charset="utf-8">{FONT}<style>{CARD_CSS}</style></head><body><div class="k">{body}</div></body></html>', encoding='utf-8')
+    subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--hide-scrollbars', '--window-size=1080,1350', '--virtual-time-budget=6000',
+                    f'--screenshot={OUT / (name + ".png")}', (TMP / f'{name}.html').resolve().as_uri()], check=True, capture_output=True)
+print('explainer cards done')
+
 # ------------------------------------------------------------------ WhatsApp messages (copy & paste)
 MESSAGES = [
  ('Invitation to the whole family', f'''🌾 *Okalyashanu Family Tree* 🌾
@@ -574,6 +640,8 @@ index = f'''<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta nam
 <div class="big"><img class="qr" src="{qr_png_data(APK)}" alt="QR code for the Android app"><div style="flex:1 1 200px;min-width:0"><b style="font-size:1.2rem">Android app</b><br>Download and install on your Android phone or tablet. On iPhone, iPad or Mac, see “Installing the app” below.</div>
 <a class="btn" href="{APK}">Download for Android</a></div>
 <h2>User guides (PDF)</h2>{cards}
+<h2>Picture cards for WhatsApp groups</h2><p style="margin:0 0 8px;color:#5b6070">Tap a card, then save or share it. Members can also make a live <b>Family at a glance</b> picture anytime: Overview → <i>Share as picture</i>.</p>
+<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px">{''.join(f'<a href="{n}.png" download style="display:block;text-decoration:none;color:inherit"><img src="{n}.png" alt="{t}" style="width:100%;border-radius:12px;border:1px solid #e3e4e8"><span style="font-size:.9rem">{t}</span></a>' for n, t in [('card-1-what-is-okalyashanu','What is Okalyashanu?'),('card-2-family-helping-family','Family helping family'),('card-3-how-to-join','How to join'),('okalyashanu-qr-card','QR code card')])}</div>
 <h2>Share with the family</h2>
 <div class="card"><div class="t"><b>WhatsApp messages</b><span>Ready-made messages to copy into WhatsApp</span></div><a class="btn" href="whatsapp.html">Open messages</a></div>
 <div class="card"><img class="qr" style="border:1px solid #e3e4e8" src="{qr_png_data(APP)}" alt=""><div class="t"><b>QR code card</b><span>Print it or send it as a picture</span></div><a class="btn" href="okalyashanu-qr-card.png" download>Download QR card</a></div>

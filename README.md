@@ -18,6 +18,8 @@ The Okalyashanu family tree and family network: a family tree drawn as a pearl m
 | 📲 Installing the app: Android, iPhone, iPad, Mac, Windows (1 page) | [05-Installing-the-App.pdf](docs/guide/05-Installing-the-App.pdf?raw=1) |
 | 🛡️ For the admin and Onkungulu Yezimo (1 page) | [06-Admin-and-Onkungulu-Yezimo.pdf](docs/guide/06-Admin-and-Onkungulu-Yezimo.pdf?raw=1) |
 | 💬 WhatsApp messages to copy | [WhatsApp-messages.md](docs/guide/WhatsApp-messages.md) · [.txt](docs/guide/WhatsApp-messages.txt?raw=1) · [web page with copy buttons](https://okalyashanu-family-tree.web.app/guide/whatsapp.html) |
+| 🖼️ Picture cards for WhatsApp groups | [What is Okalyashanu?](docs/guide/card-1-what-is-okalyashanu.png?raw=1) · [Family helping family](docs/guide/card-2-family-helping-family.png?raw=1) · [How to join](docs/guide/card-3-how-to-join.png?raw=1) |
+| 📊 Family at a glance (live) | Generated in the app anytime: Overview → **Share as picture** (members only; totals only, no names) |
 | 🔳 QR code card | [okalyashanu-qr-card.png](docs/guide/okalyashanu-qr-card.png?raw=1) |
 
 ### Install in short

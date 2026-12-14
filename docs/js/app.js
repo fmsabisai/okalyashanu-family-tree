@@ -1232,6 +1232,7 @@ function renderDashboard() {
       + kpi('i-tool', count(d => (d.skills || []).length), 'With skills listed', '', '', 'flag:skills')
       + kpi('i-store', count(d => d.businessName || d.businessType), 'Businesses', '', 'gold', 'flag:business');
   }
+  $('#share-glance').hidden = !members;
   $('#kpis').innerHTML = k;
   const gens = Array.from({ length: (st.maxGen ?? 0) + 1 }, (_, g) => [String(g), 0, `Gen ${g + 1}`, '', genColor(g)]);
   for (const [id, g] of S.depth) gens[g] && gens[g][1]++;
@@ -1271,6 +1272,100 @@ $('#view-tree').addEventListener('click', e => {
   const eo = e.target.closest('[data-elder-open]'); if (eo) return reveal(eo.dataset.elderOpen);
   if (e.target.closest('#charts [data-b=signin]')) signIn();
 });
+
+/* ================= "Family at a glance" picture (PNG for WhatsApp groups) ================= */
+const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+function rrect(x, ctx, X, Y, W, H, r) { ctx.beginPath(); ctx.roundRect(X, Y, W, H, r); x && (ctx.fillStyle = x, ctx.fill()); }
+async function glanceCanvas() {
+  await Promise.all(['400', '500', '700', '800'].map(w => document.fonts.load(`${w} 40px Inter`).catch(() => {})));
+  const [logo, qr] = await Promise.all([loadImg('icons/icon-192.png'), loadImg('guide/okalyashanu-qr.png').catch(() => null)]);
+  const W = 1080, H = 1350, M = 70, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const c = cv.getContext('2d'), F = (w, s) => `${w} ${s}px Inter, system-ui, sans-serif`, GREEN = '#1d6b45', INK = '#16181d', GREY = '#5b6070';
+  const live = living().map(p => p.id), withProf = live.filter(id => prof(id)), count = f => withProf.filter(id => f(prof(id))).length;
+  const st = S.stats || {}, today = todayStr();
+  c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
+  // header
+  c.drawImage(logo, M, 52, 84, 84);
+  c.fillStyle = INK; c.font = F(800, 25); c.letterSpacing = '5px'; c.fillText('OKALYASHANU', M + 104, 88); c.letterSpacing = '0px';
+  c.fillStyle = GREY; c.font = F(500, 22); c.fillText('Family Tree · Family Network', M + 104, 120);
+  c.fillStyle = INK; c.font = F(800, 72); c.fillText('Family at a glance', M, 236);
+  c.fillStyle = GREEN; c.font = F(600, 30);
+  c.fillText(new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), M, 284);
+  // KPI tiles
+  const tiles = [[S.persons.size, 'People in the tree', '#f1f8f3', GREEN], [(st.maxGen ?? 0) + 1, 'Generations', '#f1f8f3', GREEN],
+    [withProf.length, 'Profiles shared', '#f1f8f3', GREEN], [count(d => d.seekingJob), 'Looking for work', '#fdf1e7', '#b4561b'],
+    [count(d => d.availableToHelp), 'Available to help', '#eef3fd', '#3157b5'], [count(d => d.businessName || d.businessType), 'Businesses', '#fbf6e9', '#a07510']];
+  const tw = (W - 2 * M - 40) / 3, th = 150;
+  tiles.forEach(([v, l, bg, fg], i) => {
+    const x = M + (i % 3) * (tw + 20), y = 320 + Math.floor(i / 3) * (th + 20);
+    rrect(bg, c, x, y, tw, th, 24);
+    c.fillStyle = fg; c.font = F(800, 62); c.fillText(String(v), x + 26, y + 82);
+    c.fillStyle = INK; c.font = F(600, 24); c.fillText(l, x + 26, y + 124);
+  });
+  let y = 320 + 2 * th + 20 + 62;
+  // chip rows
+  const chips = (title, items, color, empty) => {
+    c.fillStyle = INK; c.font = F(700, 32); c.fillText(title, M, y); y += 22;
+    if (!items.length) { c.fillStyle = GREY; c.font = F(400, 25); c.fillText(empty, M, y + 34); y += 104; return; }
+    let x = M, rowY = y; c.font = F(600, 25);
+    for (const [k, n] of items) {
+      const label = `${k}  ·  ${n}`, w = c.measureText(label).width + 40;
+      if (x + w > W - M) { x = M; rowY += 62; if (rowY > y + 62) break; }
+      rrect(color + '1f', c, x, rowY, w, 50, 25); c.fillStyle = color; c.fillText(label, x + 20, rowY + 34); x += w + 12;
+    }
+    y = rowY + 50 + 54;
+  };
+  chips('Skills in the family', tally(withProf, id => prof(id).skills).slice(0, 10), GREEN, 'Add your skills in the app, so relatives know who to call.');
+  chips('Help on offer', tally(withProf.filter(id => prof(id).availableToHelp), id => prof(id).helpWith).slice(0, 8), '#3157b5', 'Offer help in your profile: childcare, transport, repairs…');
+  // coming up
+  const ev = [...S.ann.values()].filter(a => a.date >= today).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 2);
+  c.fillStyle = INK; c.font = F(700, 32); c.fillText('Coming up', M, y); y += 20;
+  if (!ev.length) { c.fillStyle = GREY; c.font = F(400, 25); c.fillText('No upcoming family events yet.', M, y + 34); y += 60; }
+  for (const a of ev) {
+    const d = new Date(a.date + 'T12:00:00');
+    rrect('#f4f5f7', c, M, y, W - 2 * M, 76, 18);
+    c.fillStyle = GREEN; c.font = F(800, 24); c.fillText(d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase(), M + 22, y + 47);
+    c.fillStyle = INK; c.font = F(600, 27);
+    let t = a.title || 'Family event'; while (c.measureText(t).width > W - 2 * M - 170 && t.length > 4) t = t.slice(0, -2);
+    c.fillText(t === (a.title || 'Family event') ? t : t + '…', M + 140, y + 48); y += 88;
+  }
+  // tip (fills the space while few profiles are shared)
+  const fy = H - 210;
+  if (y < fy - 150) {
+    const by = fy - 140; rrect('#fbf6e9', c, M, by, W - 2 * M, 104, 20);
+    c.fillStyle = '#7a5a0c'; c.font = F(600, 25);
+    c.fillText('Add your skills, work and business to your profile:', M + 28, by + 44);
+    c.fillText('the more of us who share, the more we can help each other.', M + 28, by + 80);
+  }
+  // footer
+  c.fillStyle = GREEN; c.fillRect(0, fy, W, 210);
+  if (qr) { rrect('#fff', c, M, fy + 30, 150, 150, 14); c.drawImage(qr, M + 8, fy + 38, 134, 134); }
+  const tx = qr ? M + 180 : M;
+  c.fillStyle = '#fff'; c.font = F(800, 33); c.fillText('Need help? Looking for work?', tx, fy + 82);
+  c.font = F(500, 25); c.fillText('Open People in the app and find a relative.', tx, fy + 122);
+  c.fillStyle = '#ffe08a'; c.font = F(700, 26); c.fillText(location.host.endsWith('github.io') ? 'okalyashanu-family-tree.web.app' : location.host, tx, fy + 160);
+  return cv;
+}
+async function shareGlance() {
+  const btn = $('#share-glance'); btn.disabled = true;
+  try {
+    const cv = await glanceCanvas(), url = cv.toDataURL('image/png');
+    const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+    const fname = `okalyashanu-family-at-a-glance-${todayStr()}.png`, file = new File([blob], fname, { type: 'image/png' });
+    const canShare = !!navigator.canShare?.({ files: [file] });
+    formDialog({
+      title: 'Family at a glance', hideOk: true,
+      html: `<img src="${url}" alt="Family at a glance picture" style="width:100%;border-radius:12px;border:1px solid var(--line,#e3e4e8)">
+        <p class="muted small" style="margin:10px 0">Only totals are shown: no names, ages or contact details. Share it on the family WhatsApp group.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">${canShare ? '<button type="button" class="btn primary" id="glance-share">Share…</button>' : ''}
+        <a class="btn ${canShare ? '' : 'primary'}" id="glance-dl" href="${url}" download="${fname}">Download PNG</a></div>`,
+      onOpen: () => $('#glance-share')?.addEventListener('click', () =>
+        navigator.share({ files: [file], title: 'Okalyashanu: family at a glance' }).catch(e => e.name !== 'AbortError' && toast('Could not share; use Download instead', true)))
+    });
+  } catch (e) { console.error(e); toast('Could not create the picture', true); }
+  finally { btn.disabled = false; }
+}
+$('#share-glance').addEventListener('click', shareGlance);
 
 /* ================= people & skills directory ================= */
 S.pf = { q: '', skill: '', profession: '', emp: '', age: '', help: '', btype: '', loc: '', flags: new Set() };
