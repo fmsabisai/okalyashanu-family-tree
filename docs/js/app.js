@@ -130,8 +130,8 @@ svg.call(zoom).on('dblclick.zoom', null);
 
 function dims() {
   const s = +S.settings.scale;
-  const HW = 28 * s, HH = 80 * s, ST = 22 * s, LW = 184 * s, LH = 60 * s, LY = 12 * s;
-  return { s, HW, HH, ST, LW, LH, LY, gapX: LW + 26 * s, gapY: HH + ST + LH + LY + 74 * s };
+  const HW = 24 * s, HH = 30 * s, ST = 12 * s, LW = 184 * s, LH = 60 * s, LY = 12 * s;
+  return { s, HW, HH, ST, LW, LH, LY, gapX: LW + 26 * s, gapY: HH + ST + LH + LY + 58 * s };
 }
 function splitName(name, max) {
   if (name.length <= max) return [name];
@@ -152,7 +152,7 @@ function bez(P, t) {
 }
 function leafTransform(a, b, side) {
   const { s } = dims(), q = bez(stemPts(a, b), 0.3);
-  return `translate(${q.x},${q.y}) rotate(${q.a + (side ? 58 : -58)}) scale(${s * 1.35}${side ? '' : ',' + s * -1.35})`;
+  return `translate(${q.x},${q.y}) rotate(${q.a + (side ? 58 : -58)}) scale(${s * .9}${side ? '' : ',' + s * -.9})`;
 }
 const LEAF_D = 'M0,0 C10,-9 30,-13 52,-7 C34,-3 14,5 0,0Z';
 const scrPos = d => ({ x: d.x, y: -d.y });
@@ -229,23 +229,26 @@ function update(sourceId, animate = true) {
     const me = S.myPersonId === id, helping = S.helps.includes(id);
     const thumb = canSeePhotos() ? thumbOf(id) : null;
     const lines = splitName((dead ? '† ' : '') + p.name, 17);
-    const hw = HW * (kids ? 1 : .86), hh = HH * (kids ? 1 : .8);
+    const hw = HW * (kids ? 1 : .84), hh = HH * (kids ? 1 : .84);
     g.attr('style', `--c:${genColor(gen)}`)
       .classed('open', open).classed('leafy', !kids).classed('selected', S.selected === id).classed('me', me).classed('helping', helping).classed('deceased', dead).classed('hi', hiSet.has(id))
       .attr('aria-label', `${p.name}.${dead ? ' Deceased, in loving memory' + (p.deathDate ? ', passed away ' + fmtDate(p.deathDate) : '') + '.' : ''} Generation ${gen + 1}. ${kids ? plural(kids, 'child') + (open ? ', shown' : ', hidden') : 'No children recorded'}.${me ? ' This is you.' : ''}${helping ? ' You are helping this person.' : ''}`)
       .attr('aria-expanded', kids ? String(open) : null);
     g.select('.glow').attr('cx', 0).attr('cy', -ST - hh / 2).attr('rx', hw * 2.4).attr('ry', hh * .95);
-    g.select('.stalk').attr('d', `M0,${LY}L0,${-ST}`).attr('stroke-width', 5 * s);
+    g.select('.stalk').attr('d', `M0,${LY}L0,${-ST}`).attr('stroke-width', 3.5 * s);
     g.select('.head-body').attr('x', -hw / 2).attr('y', -ST - hh).attr('width', hw).attr('height', hh).attr('rx', hw / 2);
     g.select('.head-grain').attr('x', -hw / 2).attr('y', -ST - hh).attr('width', hw).attr('height', hh).attr('rx', hw / 2);
-    g.select('.head-shine').attr('x', -hw * .22).attr('y', -ST - hh + hh * .12).attr('width', hw * .16).attr('height', hh * .6).attr('rx', hw * .08);
+    g.select('.head-shine').attr('x', -hw * .26).attr('y', -ST - hh + hh * .18).attr('width', hw * .18).attr('height', hh * .42).attr('rx', hw * .09);
     let awns = '';
-    for (let i = 0; i < 9; i++) { const yy = -ST - hh + hh * (.1 + i * .1), dx = hw / 2; awns += `M${-dx},${yy}l${-5 * s},${-3 * s}M${dx},${yy}l${5 * s},${-3 * s}`; }
-    awns += `M0,${-ST - hh}l0,${-6 * s}M${-hw * .25},${-ST - hh + 2 * s}l${-3 * s},${-6 * s}M${hw * .25},${-ST - hh + 2 * s}l${3 * s},${-6 * s}`;
+    // short bristles all round a near-circular head
+    const cy0 = -ST - hh / 2, rx = hw / 2, ry = hh / 2;
+    for (let i = 0; i < 14; i++) {
+      const ang = Math.PI * (1.05 + i * 0.9 / 13); const ex = Math.cos(ang) * rx, ey = Math.sin(ang) * ry;
+      awns += `M${ex},${cy0 + ey}l${Math.cos(ang) * 3.5 * s},${Math.sin(ang) * 3.5 * s}`; }
     g.select('.awns').attr('d', awns).attr('stroke-width', 1.4 * s);
-    const b = g.select('.kids-badge').style('display', kids ? null : 'none').attr('transform', `translate(${hw / 2 + 8 * s},${-ST - hh + 10 * s})`);
-    b.select('circle').attr('r', 13 * s);
-    b.select('text').attr('font-size', (kids > 99 ? 10 : 12.5) * s).text(open ? '−' : kids);
+    const b = g.select('.kids-badge').style('display', kids ? null : 'none').attr('transform', `translate(${hw / 2 + 5 * s},${-ST - hh + 4 * s})`);
+    b.select('circle').attr('r', 9.5 * s);
+    b.select('text').attr('font-size', (kids > 99 ? 8 : 10) * s).text(open ? '−' : kids);
     // name card tied to the stalk
     const L = g.select('.label').attr('transform', `translate(0,${LY})`);
     L.select('.card').attr('x', -LW / 2).attr('y', 0).attr('width', LW).attr('height', LH).attr('rx', LH / 2);
