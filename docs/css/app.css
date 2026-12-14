@@ -233,7 +233,7 @@ html.hc .zoom .icon-btn { background: #000; color: #fff; border-color: #fff; }
 .legend { position: absolute; left: 1rem; bottom: 1rem; z-index: 4; display: flex; flex-wrap: wrap; gap: .35rem; max-width: min(520px, calc(100% - 6rem)); background: color-mix(in srgb, var(--surface) 92%, transparent); padding: .5rem .6rem; border-radius: 14px; box-shadow: var(--card-shadow); border: 1px solid var(--line); }
 .legend span { display: inline-flex; align-items: center; gap: .35rem; font-size: .78rem; font-weight: 700; padding: .15rem .5rem .15rem .2rem; }
 .legend i { width: 1.05rem; height: 1.05rem; border-radius: 50%; background: var(--c); display: inline-block; }
-html.hc .legend { background: #000; border: 2px solid #fff; }
+html.hc .legend { display: none; }
 html.hc .legend i { background: #FFD400; }
 
 /* ---------- list view ---------- */
