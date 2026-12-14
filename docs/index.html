@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Okalyashanu Family Tree</title>
+  <meta name="description" content="Explore and grow the Okalyashanu family tree together.">
+  <meta name="theme-color" content="#0B4F6C">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Family Tree">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/app.css">
+  <script>
+    // apply saved accessibility settings before first paint
+    (function () {
+      try {
+        var s = JSON.parse(localStorage.getItem('ft-settings') || '{}');
+        if (s.hc) document.documentElement.classList.add('hc');
+        document.documentElement.style.setProperty('--scale', s.scale || 1);
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#tree-wrap">Skip to family tree</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-logo" viewBox="0 0 512 512" aria-hidden="true"><use href="#logo"/></svg>
+      <div class="brand-text">
+        <h1>Okalyashanu</h1>
+        <p>Family Tree</p>
+      </div>
+    </div>
+
+    <div class="search" role="search">
+      <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
+      <label for="search-input" class="sr-only">Search for a family member</label>
+      <input id="search-input" type="search" placeholder="Search a name…" autocomplete="off"
+             role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list">
+      <ul id="search-results" role="listbox" hidden></ul>
+    </div>
+
+    <nav class="tools" aria-label="Display and account">
+      <div class="seg" role="group" aria-label="View">
+        <button id="view-tree" class="seg-btn" aria-pressed="true" title="Tree view">
+          <svg class="ico" aria-hidden="true"><use href="#i-tree"/></svg><span class="lbl">Tree</span></button>
+        <button id="view-list" class="seg-btn" aria-pressed="false" title="List view (screen-reader friendly)">
+          <svg class="ico" aria-hidden="true"><use href="#i-list"/></svg><span class="lbl">List</span></button>
+      </div>
+      <div class="seg" role="group" aria-label="Text size">
+        <button id="text-dec" class="seg-btn" aria-label="Smaller text">A−</button>
+        <button id="text-inc" class="seg-btn big" aria-label="Larger text">A+</button>
+      </div>
+      <button id="contrast" class="icon-btn" aria-pressed="false" aria-label="High contrast mode" title="High contrast">
+        <svg class="ico" aria-hidden="true"><use href="#i-contrast"/></svg></button>
+      <button id="install-btn" class="icon-btn" hidden aria-label="Install app" title="Install app">
+        <svg class="ico" aria-hidden="true"><use href="#i-download"/></svg></button>
+      <div id="account" class="account"></div>
+    </nav>
+  </header>
+
+  <section class="stats" aria-label="Family statistics">
+    <div class="stat"><svg class="stat-ico" aria-hidden="true"><use href="#i-people"/></svg>
+      <div><strong id="stat-people">0</strong><span>People</span></div></div>
+    <div class="stat"><svg class="stat-ico" aria-hidden="true"><use href="#i-layers"/></svg>
+      <div><strong id="stat-gens">0</strong><span>Generations</span></div></div>
+    <div class="stat"><svg class="stat-ico" aria-hidden="true"><use href="#i-home"/></svg>
+      <div><strong id="stat-families">0</strong><span>Families</span></div></div>
+    <div class="stat hint-stat" aria-hidden="true"><svg class="stat-ico"><use href="#i-hand"/></svg>
+      <div><strong>Tap</strong><span>a person to open their family</span></div></div>
+  </section>
+
+  <main id="main">
+    <div id="tree-wrap" class="tree-wrap" tabindex="-1" aria-label="Interactive family tree. Use Tab to move between people and Enter to open them.">
+      <svg id="tree" role="group" aria-label="Family tree diagram"></svg>
+      <div class="loading" id="loading" role="status">
+        <div class="seed"><span></span><span></span><span></span></div>
+        <p>Growing the family tree…</p>
+      </div>
+      <div class="zoom" role="group" aria-label="Zoom controls">
+        <button id="zoom-in" class="icon-btn" aria-label="Zoom in"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
+        <button id="zoom-out" class="icon-btn" aria-label="Zoom out"><svg class="ico" aria-hidden="true"><use href="#i-minus"/></svg></button>
+        <button id="zoom-fit" class="icon-btn" aria-label="Fit tree to screen"><svg class="ico" aria-hidden="true"><use href="#i-fit"/></svg></button>
+        <button id="collapse-all" class="icon-btn" aria-label="Collapse to first generations"><svg class="ico" aria-hidden="true"><use href="#i-collapse"/></svg></button>
+      </div>
+      <div class="legend" id="legend" aria-label="Generation colours"></div>
+    </div>
+
+    <div id="list-view" class="list-view" hidden>
+      <h2 class="list-title">All family members</h2>
+      <p class="list-help">Open a name to see their children. Select “Details” to view or edit a person.</p>
+      <div id="list-root"></div>
+    </div>
+  </main>
+
+  <aside id="panel" class="panel" aria-labelledby="panel-name" hidden>
+    <div class="panel-grip" aria-hidden="true"></div>
+    <button class="panel-close icon-btn" id="panel-close" aria-label="Close details">
+      <svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
+    <div id="panel-body"></div>
+  </aside>
+
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <form method="dialog" id="dialog-form">
+      <h2 id="dialog-title"></h2>
+      <div id="dialog-body"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" id="dialog-cancel">Cancel</button>
+        <button type="submit" class="btn primary" id="dialog-ok">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- icon sprite -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="logo" viewBox="0 0 512 512">
+      <rect width="512" height="512" rx="112" fill="#0B4F6C"/>
+      <circle cx="256" cy="210" r="150" fill="#FFC83D" opacity=".16"/>
+      <g stroke="#fff" stroke-width="18" stroke-linecap="round" fill="none">
+        <path d="M256 420 V250"/><path d="M256 300 C 256 260, 170 250, 150 200"/>
+        <path d="M256 300 C 256 260, 342 250, 362 200"/><path d="M256 250 V150"/></g>
+      <path d="M196 430 Q256 395 316 430 Z" fill="#fff"/>
+      <circle cx="150" cy="182" r="44" fill="#FFC83D"/><circle cx="362" cy="182" r="44" fill="#FFC83D"/>
+      <circle cx="256" cy="122" r="52" fill="#fff"/><circle cx="256" cy="122" r="26" fill="#0B4F6C"/>
+      <circle cx="150" cy="182" r="18" fill="#0B4F6C"/><circle cx="362" cy="182" r="18" fill="#0B4F6C"/>
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></g></symbol>
+    <symbol id="i-tree" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="5" rx="1.5"/><rect x="2" y="17" width="6" height="5" rx="1.5"/><rect x="16" y="17" width="6" height="5" rx="1.5"/><path d="M12 7v5M5 17v-5h14v5"/></g></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4" cy="6" r="1.4" fill="currentColor"/><circle cx="4" cy="12" r="1.4" fill="currentColor"/><circle cx="4" cy="18" r="1.4" fill="currentColor"/></g></symbol>
+    <symbol id="i-contrast" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></g></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="9" cy="8" r="4"/><path d="M1.5 20c0-4 3.4-6.5 7.5-6.5s7.5 2.5 7.5 6.5z"/><circle cx="17.5" cy="9" r="3" opacity=".6"/><path d="M17 13.6c3.3.2 5.5 2.4 5.5 5.9H18c0-2.4-.4-4.3-1-5.9z" opacity=".6"/></g></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z" fill="currentColor"/><path d="M3 12.5l9 5 9-5M3 16.5l9 5 9-5"/></g></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z" fill="currentColor"/></symbol>
+    <symbol id="i-hand" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V4.5a1.5 1.5 0 0 1 3 0V11m0-1.5a1.5 1.5 0 0 1 3 0V12m0-1a1.5 1.5 0 0 1 3 0v4a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-2.7L3.3 16a1.6 1.6 0 0 1 2.6-1.8L9 17V11"/></g></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></g></symbol>
+    <symbol id="i-collapse" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4l5 5 5-5M7 20l5-5 5 5"/></g></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></g></symbol>
+    <symbol id="i-add" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6.5 7-6.5 1.4 0 2.6.3 3.7.8M18 13v8M14 17h8"/></g></symbol>
+    <symbol id="i-me" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/><path d="M16 4.5l1.5 1.5L21 2.5"/></g></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></g></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></g></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3.4 9.4-8 11-4.6-1.6-8-6-8-11V5z" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/><path d="M8.5 12l2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></g></symbol>
+    <symbol id="i-google" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></symbol>
+  </svg>
+
+  <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

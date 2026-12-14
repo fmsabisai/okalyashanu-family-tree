@@ -1,0 +1,50 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    function signedIn() { return request.auth != null && request.auth.token.email != null; }
+    function email() { return request.auth.token.email.lower(); }
+    function isAdmin() { return signedIn() && exists(/databases/$(db)/documents/admins/$(email())); }
+    function hasLink() { return signedIn() && exists(/databases/$(db)/documents/owners/$(email())); }
+    // true when the signed-in user is linked to person `id`
+    function ownsId(id) { return hasLink() && get(/databases/$(db)/documents/owners/$(email())).data.personId == id; }
+    function validName(d) { return d.name is string && d.name.size() > 0 && d.name.size() <= 80; }
+    function validNote(d) { return !('note' in d) || (d.note is string && d.note.size() <= 300); }
+
+    // Family members: anyone can view; linked users manage their own node + its children.
+    match /persons/{pid} {
+      allow read: if true;
+      allow create: if isAdmin() || (
+            ownsId(request.resource.data.parentId)
+         && request.resource.data.keys().hasOnly(['name','note','parentId','order','createdAt','createdBy','updatedAt','updatedBy'])
+         && validName(request.resource.data) && validNote(request.resource.data));
+      allow update: if isAdmin() || (
+            (ownsId(pid) || ownsId(resource.data.parentId))
+         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','note','updatedAt','updatedBy'])
+         && validName(request.resource.data) && validNote(request.resource.data));
+      allow delete: if isAdmin();
+    }
+
+    // Admin list (doc id = lower-case email). Managed from the console/CLI only.
+    match /admins/{e} {
+      allow read: if signedIn() && e == email();
+      allow write: if false;
+    }
+
+    // Google account -> person link (doc id = lower-case email). Only admins assign.
+    match /owners/{e} {
+      allow read: if signedIn() && (e == email() || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // "This is me" requests waiting for admin approval.
+    match /claims/{e} {
+      allow read: if signedIn() && (e == email() || isAdmin());
+      allow create, update: if signedIn() && e == email()
+         && request.resource.data.keys().hasOnly(['personId','personName','displayName','message','createdAt'])
+         && request.resource.data.personId is string
+         && (!('message' in request.resource.data) || request.resource.data.message.size() <= 300);
+      allow delete: if signedIn() && (e == email() || isAdmin());
+    }
+  }
+}
