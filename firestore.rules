@@ -107,6 +107,22 @@ service cloud.firestore {
       allow delete: if isAdmin() || (signedIn() && resource.data.createdByEmail == email());
     }
 
+    // Activity log: append-only. Everyone writes only their own entries; the admin reads all, members read their own.
+    match /activity/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.by == email());
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['by', 'byName', 'byPersonId', 'role', 'action', 'personId', 'personName', 'details', 'at'])
+        && request.resource.data.by == email() && request.resource.data.at == request.time
+        && request.resource.data.role in ['admin', 'elder', 'member', 'guest']
+        && (request.resource.data.role != 'admin' || isAdmin()) && (request.resource.data.role != 'elder' || isElder())
+        && request.resource.data.action is string && request.resource.data.action.size() <= 40
+        && request.resource.data.byName is string && request.resource.data.byName.size() <= 120
+        && request.resource.data.personName is string && request.resource.data.personName.size() <= 120
+        && request.resource.data.personId is string && request.resource.data.personId.size() <= 60
+        && request.resource.data.details is string && request.resource.data.details.size() <= 500;
+      allow update, delete: if false;
+    }
+
     // News / updates shared with the admin (new births, marriages, deaths, corrections...).
     match /reports/{rid} {
       allow read: if isAdmin() || (signedIn() && resource.data.createdByEmail == email());

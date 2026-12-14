@@ -462,3 +462,18 @@ html.hc #splash { background: #000; } html.hc .splash-inner { color: #fff; }
 }
 html.hc .chat, html.hc .msgs, html.hc .msg.them, html.hc .online-now, html.hc .composer textarea, html.hc .chat-find { background: #000 !important; color: #fff; border-color: #fff !important; }
 html.hc .msg.me { background: #ffd400; color: #000; }
+
+/* activity log */
+.act-filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+.act-filters select, .act-filters input { font: inherit; font-size: .9rem; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card, #fff); color: inherit; }
+.act-filters input { flex: 1 1 200px; min-width: 0; }
+.act-list { list-style: none; margin: 0; padding: 0; }
+.act-day { font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 14px 0 6px; border-bottom: 1px solid var(--line); }
+.act { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: .92rem; }
+.act-ic { flex: none; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft, #e8f3ec); color: var(--accent); }
+.act-ic .ico { width: 16px; height: 16px; }
+.act-d { color: var(--ink-2, #3d4250); margin-top: 2px; overflow-wrap: anywhere; }
+.act-m { color: var(--muted); font-size: .8rem; margin-top: 3px; }
+.act-m .badge { background: var(--muted); }
+.linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+#act-dlg { max-height: 60vh; overflow: auto; }

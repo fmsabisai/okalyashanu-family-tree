@@ -6,7 +6,7 @@ import {
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, onSnapshot, addDoc, updateDoc, setDoc, deleteDoc, getDoc, writeBatch, serverTimestamp,
-  query, where, orderBy, limitToLast, arrayUnion, arrayRemove, deleteField
+  query, where, orderBy, limitToLast, limit, getDocs, arrayUnion, arrayRemove, deleteField
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { firebaseConfig, PHOTO_API } from './firebase-config.js';
 
@@ -22,7 +22,7 @@ const genColor = g => GEN_COLORS[g % GEN_COLORS.length];
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Windhoek';
 
-const S = {
+const S = { activity: [],
   persons: new Map(), kids: new Map(), depth: new Map(), rootId: null,
   expanded: new Set(), selected: null, pos: new Map(), tab: 'tree', firstRender: true, view: 'tree',
   user: null, email: null, isAdmin: false, myPersonId: null, helps: [], myClaim: null, ownerReady: false,
@@ -491,6 +491,7 @@ function openPanel(id) {
   if (isMember() && !dead && !isElderPerson(id) && !myNomination(id) && id !== S.myPersonId) h += btn('elder', 'ghost', 'i-people', 'Recommend as Onkungulu Yezimo');
   if (S.isAdmin) {
     h += btn('link', 'ghost', 'i-link', 'Link Google account');
+    h += btn('actlog', 'ghost', 'i-list', 'Activity log');
     if (!dead && !isElderPerson(id)) h += btn('makeelder', 'ghost', 'i-people', 'Make Onkungulu Yezimo');
     if (isElderPerson(id)) h += btn('unelder', 'ghost', 'i-people', 'Remove Onkungulu Yezimo role');
     if (id !== S.rootId) h += btn('delete', 'danger', 'i-trash', 'Delete');
@@ -526,9 +527,9 @@ $('#panel').addEventListener('click', e => {
   if (!act) return;
   ({ add: () => addChild(id), edit: () => editPerson(id), center: () => { openBranch(id); },
      claim: () => claimPerson(id), link: () => linkAccount(id), delete: () => deletePerson(id),
-     help: () => offerHelp(id), report: () => shareNews(id), photo: () => pickPhoto(id), rmphoto: () => removePhoto(id), profile: () => editProfile(id), elder: () => recommendElder(id),
+     help: () => offerHelp(id), actlog: () => showPersonActivity(id), report: () => shareNews(id), photo: () => pickPhoto(id), rmphoto: () => removePhoto(id), profile: () => editProfile(id), elder: () => recommendElder(id),
      makeelder: () => approveElder(id).catch(e => toast(friendlyError(e), true)),
-     unelder: () => { const em = [...S.elders.entries()].find(([, e]) => e.personId === id)?.[0]; if (em) deleteDoc(doc(db, 'elders', em)).then(() => toast('Role removed'), e => toast(friendlyError(e), true)); } })[act.dataset.act]?.();
+     unelder: () => { const em = [...S.elders.entries()].find(([, e]) => e.personId === id)?.[0]; if (em) deleteDoc(doc(db, 'elders', em)).then(() => { toast('Role removed'); logAct('elder.remove', id); }, e => toast(friendlyError(e), true)); } })[act.dataset.act]?.();
 });
 (() => { let y0 = null; const p = $('#panel');
   p.addEventListener('touchstart', e => { y0 = p.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
@@ -580,7 +581,8 @@ function addChild(parentId) {
       const order = Math.max(-1, ...childIds(parentId).map(k => P(k).order ?? 0)) + 1;
       const data = { name, parentId, order, createdAt: serverTimestamp(), createdBy: S.user.uid, updatedAt: serverTimestamp(), updatedBy: S.user.uid };
       if (clean(v.note)) data.note = v.note.trim();
-      await addDoc(collection(db, 'persons'), data);
+      const nref = await addDoc(collection(db, 'persons'), data);
+      logAct('person.add', nref.id, `Added as a child of ${P(parentId).name}${data.note ? '. Notes: ' + data.note : ''}`, name);
       toast(`${name} has been added to the family`);
       S.expanded.add(parentId);
     }
@@ -611,6 +613,13 @@ function editPerson(id) {
         else if (p.deceased) Object.assign(data, { deceased: deleteField(), deathDate: deleteField(), burialDate: deleteField(), burialPlace: deleteField() });
       }
       await updateDoc(doc(db, 'persons', id), data);
+      const ch = [];
+      if (name !== p.name) ch.push(`Name: "${p.name}" → "${name}"`);
+      if (data.note !== (p.note || '')) ch.push(data.note ? `Notes: "${data.note.slice(0, 160)}"` : 'Notes removed');
+      if (v.deceased && !p.deceased) ch.push(`Marked as passed away${v.deathDate ? ' on ' + v.deathDate : ''}${v.burialPlace ? ', buried at ' + clean(v.burialPlace) : ''}`);
+      else if (v.deceased && (v.deathDate !== (p.deathDate || '') || v.burialDate !== (p.burialDate || '') || clean(v.burialPlace) !== (p.burialPlace || ''))) ch.push('Memorial details updated');
+      else if (isEditor() && !v.deceased && p.deceased) ch.push('Memorial removed (no longer marked as passed away)');
+      if (ch.length) logAct(v.deceased && !p.deceased ? 'person.deceased' : 'person.edit', id, ch.join('; '), name);
       toast(v.deceased && !p.deceased ? `${name} is now remembered in the tree` : 'Saved');
     }
   });
@@ -624,6 +633,7 @@ function deletePerson(id) {
     onSubmit: async () => {
       const ids = [id]; const st = [...childIds(id)]; while (st.length) { const c = st.pop(); ids.push(c); st.push(...childIds(c)); }
       for (let i = 0; i < ids.length; i += 450) { const b = writeBatch(db); ids.slice(i, i + 450).forEach(x => b.delete(doc(db, 'persons', x))); await b.commit(); }
+      logAct('person.delete', id, ids.length > 1 ? `Deleted together with ${ids.length - 1} descendant${ids.length === 2 ? '' : 's'}` : 'Deleted', p.name);
       const parent = p.parentId; closePanel(); toast(`Deleted ${ids.length} ${ids.length === 1 ? 'person' : 'people'}`);
       if (parent) setTimeout(() => reveal(parent), 300);
     }
@@ -638,7 +648,7 @@ function linkAccount(id) {
       const e = clean(v.email).toLowerCase(); if (!e.includes('@')) return false;
       await setDoc(doc(db, 'owners', e), { personId: id, personName: p.name, email: e, assignedAt: serverTimestamp() }, { merge: true });
       await deleteDoc(doc(db, 'claims', e)).catch(() => {});
-      toast(`${e} is now verified as ${p.name}`);
+      toast(`${e} is now verified as ${p.name}`); logAct('account.link', id, `Linked ${idLabel(e)}`);
     }
   });
 }
@@ -675,7 +685,7 @@ async function uploadPhoto(id, file) {
     await photoApi({ action: 'upload', personId: id, personName: P(id).name, data: full.split(',')[1] });
     await setDoc(doc(db, 'thumbs', id), { img: thumb, updatedAt: serverTimestamp(), updatedBy: S.user.uid });
     S.fullPhotos.set(id, full);
-    toast(`Photo saved for ${P(id).name}`); burst(id); refreshPanel();
+    toast(`Photo saved for ${P(id).name}`); logAct('photo.upload', id); burst(id); refreshPanel();
   } catch (e) { console.error(e); toast(friendlyError(e), true); }
 }
 function removePhoto(id) {
@@ -684,7 +694,7 @@ function removePhoto(id) {
     html: '<p>The photo moves to the Google Drive bin, where the admin can still restore it for 30 days.</p>',
     onSubmit: async () => {
       if (PHOTO_API) await photoApi({ action: 'delete', personId: id });
-      await deleteDoc(doc(db, 'thumbs', id)); S.fullPhotos.delete(id); toast('Photo removed');
+      await deleteDoc(doc(db, 'thumbs', id)); S.fullPhotos.delete(id); toast('Photo removed'); logAct('photo.remove', id);
     }
   });
 }
@@ -708,7 +718,7 @@ function claimPerson(id) {
     fields: [{ name: 'message', label: 'Message to the admin (optional)', type: 'textarea', help: 'e.g. your parents’ names, to help the admin confirm' }],
     onSubmit: async v => {
       await setDoc(doc(db, 'claims', S.email), { personId: id, personName: p.name, displayName: S.user.displayName || '', message: (v.message || '').trim().slice(0, 500), createdAt: serverTimestamp() });
-      S.myClaim = { personId: id, personName: p.name };
+      S.myClaim = { personId: id, personName: p.name }; logAct('claim.request', id, 'Said: this is me');
       toast('Thank you! Your request was sent to the admin'); renderBanner(); openPanel(id);
     }
   });
@@ -737,7 +747,7 @@ function findMyself() {
     onSubmit: async v => {
       if (!chosen) { toast('Please select your name from the list', true); return false; }
       await setDoc(doc(db, 'claims', S.email), { personId: chosen, personName: P(chosen).name, displayName: S.user.displayName || '', message: (v.message || '').trim().slice(0, 500), createdAt: serverTimestamp() });
-      S.myClaim = { personId: chosen, personName: P(chosen).name };
+      S.myClaim = { personId: chosen, personName: P(chosen).name }; logAct('claim.request', chosen, 'Said: this is me');
       toast('Thank you! The admin will verify you soon'); renderBanner(); reveal(chosen);
     }
   });
@@ -751,7 +761,7 @@ function offerHelp(id) {
     onSubmit: async v => {
       await setDoc(doc(db, 'helpRequests', `${S.email}__${id}`), { helperEmail: S.email, helperName: S.user.displayName || '', helperPersonId: S.myPersonId,
         personId: id, personName: p.name, reason: (v.reason || '').trim().slice(0, 500), createdAt: serverTimestamp() });
-      toast('Request sent. The admin will review it');
+      toast('Request sent. The admin will review it'); logAct('help.request', id, (v.reason || '').trim());
     }
   });
 }
@@ -768,7 +778,7 @@ function shareNews(personId = '') {
       const message = (v.message || '').trim(); if (!message) return false;
       await addDoc(collection(db, 'reports'), { type: v.type, personId: personId || '', personName: p?.name || '', message,
         createdByEmail: S.email, createdByName: S.user.displayName || '', status: 'new', createdAt: serverTimestamp() });
-      toast('Thank you! Your news was sent to the admin');
+      toast('Thank you! Your news was sent to the admin'); logAct('news.share', personId, `${REPORT_TYPES.find(t => t[0] === v.type)?.[1] || 'News'}: ${message}`);
     }
   });
 }
@@ -841,7 +851,7 @@ async function sendInvites(a) {
   const j = await r.json();
   if (!r.ok) { if (r.status === 401) calToken = null; throw new Error('Google Calendar: ' + (j.error?.message || r.status)); }
   await updateDoc(doc(db, 'announcements', a.id), { invitesSentAt: serverTimestamp(), invitesCount: emails.length, calendarLink: j.htmlLink || '' });
-  toast(`Calendar invitations sent to ${emails.length} family member${emails.length === 1 ? '' : 's'}`);
+  toast(`Calendar invitations sent to ${emails.length} family member${emails.length === 1 ? '' : 's'}`); logAct('event.invites', '', `${a.title}: ${emails.length} invitation${emails.length === 1 ? '' : 's'}`);
 }
 const memberLabel = m => `${m.displayName || m.personName || m.email}${m.personName && m.displayName ? ` (${m.personName})` : ''}`;
 function newAnnouncement({ preselect = [] } = {}) {
@@ -883,7 +893,7 @@ function newAnnouncement({ preselect = [] } = {}) {
       const data = { type: v.type, title, date: v.date, time: v.time || '', endTime: v.endTime || '', location: clean(v.location), details: (v.details || '').trim(), mapUrl: clean(v.mapUrl).slice(0, 300), tasks: parseTasks(v.tasks),
         audienceAll: all, audienceEmails: all ? [] : picked, createdByEmail: S.email, createdByName: S.user.displayName || '', createdAt: serverTimestamp() };
       const ref = await addDoc(collection(db, 'announcements'), data);
-      toast('Announcement published');
+      toast('Announcement published'); logAct('event.create', '', `${title} (${v.date}${data.location ? ', ' + data.location : ''})`);
       if (v.invite) { try { await sendInvites({ id: ref.id, ...data }); } catch (e) { toast(friendlyError(e), true); } }
     }
   });
@@ -953,7 +963,7 @@ $('#news-body').addEventListener('click', async e => {
     else if (t.dataset.delann) {
       const a = S.ann.get(t.dataset.delann);
       formDialog({ title: `Delete “${a.title}”?`, ok: 'Delete', okClass: 'danger', html: '<p>The announcement will be removed for everyone. Calendar invitations already sent are not cancelled.</p>',
-        onSubmit: async () => { await deleteDoc(doc(db, 'announcements', a.id)); toast('Announcement deleted'); } });
+        onSubmit: async () => { await deleteDoc(doc(db, 'announcements', a.id)); toast('Announcement deleted'); logAct('event.delete', '', `${a.title} (${a.date})`); } });
     }
   } catch (err) { toast(friendlyError(err), true); } finally { t.disabled = false; }
 });
@@ -962,7 +972,7 @@ $('#news-body').addEventListener('click', async e => {
 function renderAdmin() {
   if (!S.isAdmin) { $('#admin-body').innerHTML = emptyCard('i-shield', 'Only the family admin can open this page.'); return; }
   const openReports = S.reports.filter(r => r.status !== 'done');
-  const tabs = [['requests', `Requests (${S.claims.length + S.helpReqs.length})`], ['news', `Family news (${openReports.length})`], ['elders', `Onkungulu Yezimo (${nominationsByPerson().length})`], ['members', `Members (${S.members.length})`]];
+  const tabs = [['requests', `Requests (${S.claims.length + S.helpReqs.length})`], ['news', `Family news (${openReports.length})`], ['elders', `Onkungulu Yezimo (${nominationsByPerson().length})`], ['members', `Members (${S.members.length})`], ['activity', 'Activity log']];
   let h = `<div class="news-toolbar"><div class="tabs" role="group" aria-label="Admin sections">${tabs.map(([k, l]) => `<button data-tab="${k}" aria-pressed="${S.adminTab === k}">${l}</button>`).join('')}</div></div>`;
   if (S.adminTab === 'requests') {
     h += `<h2 class="section-title">“This is me” requests</h2><div class="admin-list">${S.claims.length ? S.claims.map(x => `
@@ -992,6 +1002,8 @@ function renderAdmin() {
           ${r.personId && P(r.personId) ? `<button class="btn small ghost" data-view="${esc(r.personId)}">Open person</button>` : ''}
           ${r.createdByEmail?.startsWith('device:') ? '' : `<a class="btn small ghost" href="mailto:${esc(r.createdByEmail)}?subject=${encodeURIComponent('Okalyashanu Family Tree: your news')}"><svg class="ico" aria-hidden="true"><use href="#i-mail"/></svg>Reply by email</a>`}
           <button class="btn small danger" data-rdel="${r.id}">Delete</button></div></div>`).join('') : '<p class="empty-note">No news yet.</p>'}</div>`;
+  } else if (S.adminTab === 'activity') {
+    h += adminActivityHTML();
   } else if (S.adminTab === 'elders') {
     h += eldersAdminHTML();
   } else {
@@ -1001,6 +1013,7 @@ function renderAdmin() {
         <div class="what">Verified as <strong>${esc(P(m.personId)?.name || m.personName || '(removed person)')}</strong></div>
         ${(m.helps || []).length ? `<div class="what">Helping:</div><div class="chips">${m.helps.map(hp => `<span class="chip">${esc(P(hp)?.name || hp)}<button data-unhelp="${esc(m.email)}" data-pid="${esc(hp)}" aria-label="Stop helping ${esc(P(hp)?.name || '')}">×</button></span>`).join('')}</div>` : ''}
         <div class="row"><button class="btn small ghost" data-view="${esc(m.personId)}">View in tree</button>
+          <button class="btn small ghost" data-actof="${esc(m.email)}"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg>Activity</button>
           <button class="btn small danger" data-unlink="${esc(m.email)}">Remove access</button></div></div>`).join('') : '<p class="empty-note">No verified members yet.</p>'}</div>`;
   }
   $('#admin-body').innerHTML = h;
@@ -1011,25 +1024,120 @@ $('#admin-body').addEventListener('click', async e => {
   try {
     if (d.tab) { S.adminTab = d.tab; renderAdmin(); return; }
     if (d.view) { if (S.persons.has(d.view)) reveal(d.view); return; }
+    if (d.actof) { showAccountActivity(d.actof); return; }
     t.disabled = true;
     if (d.approve) {
       const x = S.claims.find(y => y.email === d.approve);
       await setDoc(doc(db, 'owners', x.email), { personId: x.personId, personName: x.personName, displayName: x.displayName || '', email: x.email, assignedAt: serverTimestamp() }, { merge: true });
-      await deleteDoc(doc(db, 'claims', x.email)); toast(`${x.displayName || x.email} is now verified`);
-    } else if (d.reject) { await deleteDoc(doc(db, 'claims', d.reject)); toast('Request rejected'); }
+      await deleteDoc(doc(db, 'claims', x.email)); toast(`${x.displayName || x.email} is now verified`); logAct('claim.approve', x.personId, `Verified ${x.displayName || ''} (${idLabel(x.email)})`, x.personName);
+    } else if (d.reject) { const x = S.claims.find(y => y.email === d.reject); await deleteDoc(doc(db, 'claims', d.reject)); toast('Request rejected'); logAct('claim.reject', x?.personId, `Rejected ${x?.displayName || ''} (${idLabel(d.reject)})`, x?.personName); }
     else if (d.happrove) {
       const x = S.helpReqs.find(y => y.id === d.happrove);
       await updateDoc(doc(db, 'owners', x.helperEmail), { helps: arrayUnion(x.personId) });
-      await deleteDoc(doc(db, 'helpRequests', x.id)); toast(`${x.helperName || x.helperEmail} can now help ${x.personName}`);
-    } else if (d.hreject) { await deleteDoc(doc(db, 'helpRequests', d.hreject)); toast('Offer declined'); }
-    else if (d.rstatus) { await updateDoc(doc(db, 'reports', d.rstatus), { status: d.s }); }
-    else if (d.rdel) { await deleteDoc(doc(db, 'reports', d.rdel)); toast('Deleted'); }
-    else if (d.unhelp) { await updateDoc(doc(db, 'owners', d.unhelp), { helps: arrayRemove(d.pid) }); toast('Helper access removed'); }
+      await deleteDoc(doc(db, 'helpRequests', x.id)); toast(`${x.helperName || x.helperEmail} can now help ${x.personName}`); logAct('help.approve', x.personId, `${x.helperName || idLabel(x.helperEmail)} can now help`, x.personName);
+    } else if (d.hreject) { const x = S.helpReqs.find(y => y.id === d.hreject); await deleteDoc(doc(db, 'helpRequests', d.hreject)); toast('Offer declined'); logAct('help.reject', x?.personId, `Declined ${x?.helperName || idLabel(x?.helperEmail)}`, x?.personName); }
+    else if (d.rstatus) { const r = S.reports.find(y => y.id === d.rstatus); await updateDoc(doc(db, 'reports', d.rstatus), { status: d.s }); logAct('news.status', r?.personId, `Marked as ${STATUS[d.s]?.[0] || d.s}: ${(r?.message || '').slice(0, 120)}`, r?.personName); }
+    else if (d.rdel) { const r = S.reports.find(y => y.id === d.rdel); await deleteDoc(doc(db, 'reports', d.rdel)); toast('Deleted'); logAct('news.delete', r?.personId, `From ${r?.createdByName || ''}: ${(r?.message || '').slice(0, 120)}`, r?.personName); }
+    else if (d.unhelp) { await updateDoc(doc(db, 'owners', d.unhelp), { helps: arrayRemove(d.pid) }); toast('Helper access removed'); logAct('help.revoke', d.pid, `${personName(d.unhelp)} can no longer help`); }
     else if (d.eapprove) await approveElder(d.eapprove);
     else if (d.edecline) await declineElder(d.edecline);
-    else if (d.eremove) { await deleteDoc(doc(db, 'elders', d.eremove)); toast('Role removed'); }
-    else if (d.unlink) { await deleteDoc(doc(db, 'owners', d.unlink)); toast('Access removed'); }
+    else if (d.eremove) { const x = S.elders.get(d.eremove); await deleteDoc(doc(db, 'elders', d.eremove)); toast('Role removed'); logAct('elder.remove', x?.personId, '', x?.personName); }
+    else if (d.unlink) { const x = S.members.find(m => m.email === d.unlink); await deleteDoc(doc(db, 'owners', d.unlink)); toast('Access removed'); logAct('account.unlink', x?.personId, `Removed access for ${idLabel(d.unlink)}`, x?.personName); }
+    else if (d.actof) showAccountActivity(d.actof);
+    else if (d.actcsv) actCSV(adminActFiltered(), `okalyashanu-activity-${ymd(new Date())}.csv`);
   } catch (err) { toast(friendlyError(err), true); } finally { t.disabled = false; }
+});
+
+/* ================= activity log ================= */
+const ACT = {
+  'person.add': ['Added a person', 'i-plus', 'tree'], 'person.edit': ['Edited a person', 'i-edit', 'tree'], 'person.deceased': ['Recorded a passing', 'i-candle', 'tree'],
+  'person.delete': ['Deleted from the tree', 'i-trash', 'tree'], 'photo.upload': ['Uploaded a photo', 'i-camera', 'tree'], 'photo.remove': ['Removed a photo', 'i-trash', 'tree'],
+  'profile.save': ['Updated a profile', 'i-user', 'profile'],
+  'claim.request': ['Asked to be verified', 'i-me', 'access'], 'claim.approve': ['Verified a member', 'i-check', 'access'], 'claim.reject': ['Rejected a verification', 'i-close', 'access'],
+  'account.link': ['Linked an account', 'i-link', 'access'], 'account.unlink': ['Removed member access', 'i-close', 'access'],
+  'help.request': ['Offered to help', 'i-help', 'access'], 'help.approve': ['Approved a helper', 'i-check', 'access'], 'help.reject': ['Declined a helper', 'i-close', 'access'], 'help.revoke': ['Removed helper access', 'i-close', 'access'],
+  'elder.recommend': ['Recommended Onkungulu Yezimo', 'i-people', 'roles'], 'elder.approve': ['Approved Onkungulu Yezimo', 'i-check', 'roles'],
+  'elder.decline': ['Declined a recommendation', 'i-close', 'roles'], 'elder.remove': ['Removed Onkungulu Yezimo role', 'i-close', 'roles'],
+  'news.share': ['Shared family news', 'i-share', 'news'], 'news.status': ['Updated a news item', 'i-edit', 'news'], 'news.delete': ['Deleted a news item', 'i-trash', 'news'],
+  'event.create': ['Published an event', 'i-news', 'events'], 'event.delete': ['Deleted an event', 'i-trash', 'events'], 'event.invites': ['Sent calendar invites', 'i-news', 'events'],
+  'event.volunteer': ['Volunteered for a task', 'i-hand', 'events'], 'event.withdraw': ['Withdrew from a task', 'i-close', 'events'],
+};
+const ACT_GROUPS = [['', 'All activity'], ['tree', 'Family tree & photos'], ['access', 'Verification & access'], ['roles', 'Onkungulu Yezimo'], ['profile', 'Profiles'], ['news', 'Family news'], ['events', 'Events']];
+const ROLE_LABEL = { admin: 'Admin', elder: 'Onkungulu Yezimo', member: 'Member', guest: 'Not yet verified' };
+function logAct(action, pid = '', details = '', name) {
+  if (!S.user) return;
+  const role = S.isAdmin ? 'admin' : S.isElder ? 'elder' : isMember() ? 'member' : 'guest';
+  addDoc(collection(db, 'activity'), {
+    by: S.email, byName: String((S.myPersonId && P(S.myPersonId)?.name) || S.user.displayName || '').slice(0, 120), byPersonId: S.myPersonId || '', role, action,
+    personId: pid || '', personName: String(name ?? (pid && P(pid)?.name) ?? '').slice(0, 120), details: String(details || '').slice(0, 500), at: serverTimestamp()
+  }).catch(e => console.warn('activity log', e.code || e));
+}
+async function fetchActivity(cons, max = 300) {
+  const s = await getDocs(query(collection(db, 'activity'), ...cons, orderBy('at', 'desc'), limit(max)));
+  return s.docs.map(d => ({ id: d.id, ...d.data() }));
+}
+const actTime = a => a.at?.toDate ? a.at.toDate() : new Date();
+function actRowsHTML(list, { showBy = true, empty = 'No activity recorded yet.' } = {}) {
+  if (!list.length) return `<p class="empty-note">${empty}</p>`;
+  let day = '';
+  return `<ol class="act-list">${list.map(a => {
+    const t = actTime(a), d = t.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    const [label, icon] = ACT[a.action] || [a.action, 'i-edit'];
+    const head = d !== day ? (day = d, `<li class="act-day">${d}</li>`) : '';
+    return `${head}<li class="act"><span class="act-ic"><svg class="ico" aria-hidden="true"><use href="#${icon}"/></svg></span><div>
+      <div><b>${esc(label)}</b>${a.personName ? ` · ${S.persons.has(a.personId) ? `<button class="linkish" data-view="${esc(a.personId)}">${esc(a.personName)}</button>` : esc(a.personName)}` : ''}</div>
+      ${a.details ? `<div class="act-d">${esc(a.details)}</div>` : ''}
+      <div class="act-m">${t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}${showBy ? ` · by <strong>${esc(a.byName || idLabel(a.by))}</strong> <span class="badge">${ROLE_LABEL[a.role] || esc(a.role)}</span>` : ''}</div></div></li>`;
+  }).join('')}</ol>`;
+}
+function actCSV(list, fname) {
+  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const rows = [['Date', 'Time', 'Action', 'Person', 'Details', 'Done by', 'Account', 'Role']].concat(list.map(a => { const t = actTime(a);
+    return [ymd(t), t.toLocaleTimeString('en-GB'), ACT[a.action]?.[0] || a.action, a.personName, a.details, a.byName, idLabel(a.by), ROLE_LABEL[a.role] || a.role]; }));
+  const blob = new Blob(['﻿' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' });
+  const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = fname; l.click(); setTimeout(() => URL.revokeObjectURL(l.href), 2000);
+}
+function activityDialog(title, intro, loader, opts = {}) {
+  formDialog({ title, hideOk: true, html: `<p class="muted small" style="margin-top:0">${intro}</p><div id="act-dlg"><p class="muted">Loading…</p></div>` });
+  loader().then(list => {
+    const box = $('#act-dlg'); if (!box) return;
+    box.innerHTML = (list.length ? `<div class="row" style="margin-bottom:8px"><button type="button" class="btn small ghost" id="act-dlg-csv"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>Download as spreadsheet (CSV)</button></div>` : '') + actRowsHTML(list, opts);
+    $('#act-dlg-csv')?.addEventListener('click', () => actCSV(list, `okalyashanu-activity-${ymd(new Date())}.csv`));
+    box.addEventListener('click', e => { const v = e.target.closest('[data-view]'); if (v) { $('#dialog').close(); reveal(v.dataset.view); } });
+  }).catch(e => { console.error(e); const box = $('#act-dlg'); if (box) box.innerHTML = `<p class="empty-note">${esc(friendlyError(e))}</p>`; });
+}
+function showMyActivity() {
+  activityDialog('My activity', 'Everything you have added, changed, requested or approved in the app. Only you and the admin can see this.',
+    () => fetchActivity([where('by', '==', S.email)], 500), { showBy: false, empty: 'Nothing yet. Your additions and changes will appear here.' });
+}
+function showPersonActivity(pid) {
+  const p = P(pid), emails = S.members.filter(m => m.personId === pid).map(m => m.email);
+  activityDialog(`Activity: ${p.name}`, `What ${esc(p.name)} has done in the app${emails.length ? '' : ' (no account is linked to this person yet)'}, and every change made to ${esc(p.name)} by anyone.`, async () => {
+    const [by, about] = await Promise.all([emails.length ? fetchActivity([where('by', 'in', emails.slice(0, 10))], 500) : [], fetchActivity([where('personId', '==', pid)], 300)]);
+    const seen = new Set(); return [...by, ...about].filter(a => !seen.has(a.id) && seen.add(a.id)).sort((a, b) => actTime(b) - actTime(a));
+  });
+}
+function showAccountActivity(email) {
+  activityDialog(`Activity: ${personName(email)}`, `Everything done in the app by ${esc(idLabel(email))}.`, () => fetchActivity([where('by', '==', email)], 500), { showBy: false });
+}
+S.actF = { g: '', who: '', q: '' };
+function adminActivityHTML() {
+  const people = [...new Map(S.activity.map(a => [a.by, a.byName || idLabel(a.by)])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  return `<h2 class="section-title">Activity log</h2><p class="lead">Every addition, change, verification and approval in the app, newest first (the latest ${S.activity.length}). Entries cannot be edited or deleted.</p>
+    <div class="act-filters"><select id="act-g" aria-label="Kind of activity">${ACT_GROUPS.map(([k, l]) => `<option value="${k}" ${S.actF.g === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <select id="act-who" aria-label="Done by"><option value="">Everyone</option><option value="${esc(S.email)}" ${S.actF.who === S.email ? 'selected' : ''}>Me (admin)</option>${people.filter(([e]) => e !== S.email).map(([e, n]) => `<option value="${esc(e)}" ${S.actF.who === e ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      <input id="act-q" type="search" placeholder="Search names or details" value="${esc(S.actF.q)}" aria-label="Search activity">
+      <button class="btn small ghost" data-actcsv="1"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>CSV</button></div>
+    <div id="act-list">${actRowsHTML(adminActFiltered())}</div>`;
+}
+function adminActFiltered() {
+  const { g, who, q } = S.actF, s = q.toLowerCase();
+  return S.activity.filter(a => (!g || ACT[a.action]?.[2] === g) && (!who || a.by === who) && (!s || [a.personName, a.details, a.byName, ACT[a.action]?.[0]].join(' ').toLowerCase().includes(s)));
+}
+$('#admin-body').addEventListener('input', e => {
+  if (!['act-g', 'act-who', 'act-q'].includes(e.target.id)) return;
+  S.actF = { g: $('#act-g').value, who: $('#act-who').value, q: $('#act-q').value };
+  $('#act-list').innerHTML = actRowsHTML(adminActFiltered());
 });
 
 /* ================= Onkungulu Yezimo (family-knowledge keepers) ================= */
@@ -1050,7 +1158,7 @@ function recommendElder(id) {
     onSubmit: async v => {
       const reason = String(v.reason || '').trim(); if (!reason) return false;
       await setDoc(doc(db, 'elderNominations', `${S.email}__${id}`), { personId: id, personName: p.name, reason, byEmail: S.email, byName: S.user.displayName || '', byPersonId: S.myPersonId || '', createdAt: serverTimestamp() });
-      toast(`Thank you! Your recommendation of ${p.name} was sent to the admin`);
+      toast(`Thank you! Your recommendation of ${p.name} was sent to the admin`); logAct('elder.recommend', id, reason);
     }
   });
 }
@@ -1059,11 +1167,11 @@ async function approveElder(pid) {
   if (!em) return toast(`${p?.name || 'This person'} must sign in and be verified first (or link their Google account).`, true);
   await setDoc(doc(db, 'elders', em), { personId: pid, personName: p?.name || '', approvedAt: serverTimestamp() });
   await Promise.all(S.noms.filter(n => n.personId === pid).map(n => deleteDoc(doc(db, 'elderNominations', n.id))));
-  toast(`${p?.name || em} is now ${ELDER}`);
+  toast(`${p?.name || em} is now ${ELDER}`); logAct('elder.approve', pid);
 }
 async function declineElder(pid) {
   await Promise.all(S.noms.filter(n => n.personId === pid).map(n => deleteDoc(doc(db, 'elderNominations', n.id))));
-  toast('Recommendation declined');
+  toast('Recommendation declined'); logAct('elder.decline', pid);
 }
 function eldersAdminHTML() {
   const groups = nominationsByPerson();
@@ -1161,7 +1269,7 @@ function editProfile(id) {
       for (const k of ['gender', 'location', 'phone', 'whatsapp', 'email', 'occupation', 'profession', 'employment', 'education', 'jobInterests', 'businessName', 'businessType', 'businessLocation']) { const x = clean(v[k]).slice(0, 200); if (x) data[k] = x; }
       for (const k of ['about', 'businessInfo']) { const x = String(v[k] || '').trim().slice(0, k === 'about' ? 1000 : 500); if (x) data[k] = x; }
       await setDoc(doc(db, 'profiles', id), data);
-      toast('Profile saved. Thank you for sharing!');
+      toast('Profile saved. Thank you for sharing!'); logAct('profile.save', id, id === S.myPersonId ? 'Own profile' : `Profile of ${P(id).name}`);
     }
   });
 }
@@ -1481,9 +1589,9 @@ function tasksHTML(a) {
 }
 async function volunteer(annId, taskId) {
   await setDoc(doc(db, 'volunteers', `${annId}__${taskId}__${S.email}`), { annId, taskId, email: S.email, name: S.user.displayName || '', personId: S.myPersonId || '', createdAt: serverTimestamp() });
-  toast('Thank you for helping!');
+  toast('Thank you for helping!'); const va = S.ann.get(annId); logAct('event.volunteer', '', `${va?.tasks?.find(t => t.id === taskId)?.title || 'Task'} at ${va?.title || 'an event'}`);
 }
-async function unvolunteer(key) { await deleteDoc(doc(db, 'volunteers', `${key}__${S.email}`)); toast('You withdrew from this task'); }
+async function unvolunteer(key) { await deleteDoc(doc(db, 'volunteers', `${key}__${S.email}`)); toast('You withdrew from this task'); const [aid, tid] = key.split('__'), va = S.ann.get(aid); logAct('event.withdraw', '', `${va?.tasks?.find(t => t.id === tid)?.title || 'Task'} at ${va?.title || 'an event'}`); }
 
 
 /* ================= presence: who is online ================= */
@@ -1794,7 +1902,7 @@ onAuthStateChanged(auth, async user => {
 function startRoleFeeds() {
   const key = `${S.isAdmin}|${!!S.myPersonId}`;
   if (key === roleKey) return;
-  roleKey = key; stop(roleUnsubs); S.elders = new Map(); S.noms = []; S.myNoms = []; S.ann = new Map(); S.annParts = {}; S.profiles = new Map(); S.vols = [];
+  roleKey = key; stop(roleUnsubs); S.elders = new Map(); S.noms = []; S.myNoms = []; S.ann = new Map(); S.annParts = {}; S.profiles = new Map(); S.vols = []; S.activity = [];
   stopPresence(); closeChatFeed(); S.presence = new Map(); S.chats = new Map(); S.chatFirst = true; S.chatOpen = null; updateChatBadge();
   rerenderData();
   if (!S.isAdmin && !S.myPersonId) { renderOnline(); return; }
@@ -1817,6 +1925,7 @@ function startRoleFeeds() {
     roleUnsubs.push(onSnapshot(collection(db, 'claims'), s => { S.claims = s.docs.map(d => ({ email: d.id, ...d.data() })); rerenderViews(); }, err));
     roleUnsubs.push(onSnapshot(collection(db, 'helpRequests'), s => { S.helpReqs = s.docs.map(d => ({ id: d.id, ...d.data() })); rerenderViews(); }, err));
     roleUnsubs.push(onSnapshot(collection(db, 'reports'), s => { S.reports = s.docs.map(d => ({ id: d.id, ...d.data() })); rerenderViews(); }, err));
+    roleUnsubs.push(onSnapshot(query(collection(db, 'activity'), orderBy('at', 'desc'), limit(1000)), s => { S.activity = s.docs.map(d => ({ id: d.id, ...d.data() })); if (S.adminTab === 'activity' && document.activeElement?.id !== 'act-q') rerenderViews(); }, err));
   } else {
     feed('everyone', query(annCol, where('audienceAll', '==', true)));
     feed('invited', query(annCol, where('audienceEmails', 'array-contains', S.email)));
@@ -1856,13 +1965,14 @@ function toggleMenu() {
     ${S.myPersonId ? `<button class="btn" role="menuitem" data-m="profile"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg>My profile &amp; skills</button>` : ''}
     ${S.isAdmin ? `<button class="btn" role="menuitem" data-m="admin"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg>Admin desk</button>` : ''}
     <a class="btn" role="menuitem" href="guide/"><svg class="ico" aria-hidden="true"><use href="#i-help"/></svg>Help &amp; guides</a>
+    <button class="btn" role="menuitem" data-m="activity"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg>My activity</button>
     <button class="btn" role="menuitem" data-m="out"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg>Sign out</button>`;
   document.body.appendChild(m);
   const cr = chip.getBoundingClientRect(); m.style.top = (cr.bottom + 8) + 'px'; m.style.right = Math.max(12, innerWidth - cr.right) + 'px';
   chip.setAttribute('aria-expanded', 'true'); m.querySelector('button')?.focus();
   m.onclick = e => {
     const b = e.target.closest('[data-m]'); if (!b) return; m.remove();
-    ({ me: () => reveal(S.myPersonId), go: () => reveal(b.dataset.id), findme: findMyself, news: () => setView('news'), chat: () => setView('chat'), profile: () => editProfile(S.myPersonId), admin: () => setView('admin'),
+    ({ me: () => reveal(S.myPersonId), go: () => reveal(b.dataset.id), findme: findMyself, news: () => setView('news'), chat: () => setView('chat'), profile: () => editProfile(S.myPersonId), admin: () => setView('admin'), activity: showMyActivity,
        out: confirmSignOut })[b.dataset.m]?.();
   };
 }
