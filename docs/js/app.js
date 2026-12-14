@@ -6,7 +6,7 @@ import {
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, onSnapshot, addDoc, updateDoc, setDoc, deleteDoc, getDoc, writeBatch, serverTimestamp,
-  query, where, arrayUnion, arrayRemove, deleteField
+  query, where, orderBy, limitToLast, arrayUnion, arrayRemove, deleteField
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { firebaseConfig, PHOTO_API } from './firebase-config.js';
 
@@ -28,7 +28,7 @@ const S = {
   user: null, email: null, isAdmin: false, myPersonId: null, helps: [], myClaim: null, ownerReady: false,
   thumbs: new Map(), fullPhotos: new Map(),
   members: [], annParts: {}, ann: new Map(), myReports: [], myHelpReqs: [],
-  claims: [], helpReqs: [], reports: [],
+  claims: [], helpReqs: [], reports: [], profiles: new Map(), vols: [], stats: {},
   newsFilter: 'upcoming', adminTab: 'requests',
   settings: JSON.parse(localStorage.getItem('ft-settings') || '{}'),
 };
@@ -95,7 +95,7 @@ function applySettings(rerender = true) {
   document.documentElement.style.setProperty('--scale', S.settings.scale);
   document.documentElement.classList.toggle('hc', !!S.settings.hc);
   $('#contrast').setAttribute('aria-pressed', String(!!S.settings.hc));
-  document.querySelector('meta[name=theme-color]').content = S.settings.hc ? '#000000' : '#6a7fe6';
+  document.querySelector('meta[name=theme-color]').content = S.settings.hc ? '#000000' : '#ffffff';
   setTopVar();
   if (rerender && S.rootId) rebuildTree();
 }
@@ -325,7 +325,6 @@ $('#zoom-out').onclick = () => svg.transition().duration(300).call(zoom.scaleBy,
 $('#zoom-fit').onclick = () => fitAll();
 function collapseAll() { S.expanded = new Set([S.rootId]); S.selected = null; update(S.rootId); setTimeout(() => fitAll(1), 60); }
 $('#collapse-all').onclick = collapseAll;
-$('#home').onclick = () => { if (S.view !== 'tree') setView('tree'); collapseAll(); };
 
 function onNodeActivate(id, ev) {
   const wasSelected = S.selected === id;
@@ -342,6 +341,7 @@ function openBranch(id) {
   if (S.view !== 'tree') setView('tree');
   if (S.tab !== 'tree') { S.tab = 'tree'; setTabs(); }
   update(id); setTimeout(() => { focusOn(id); burst(id); }, 80);
+  const tw = $('#tree-wrap'); if (tw.getBoundingClientRect().top < 0 || tw.getBoundingClientRect().top > innerHeight * .5) tw.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
 }
 function reveal(id) { openBranch(id); openPanel(id); }
 function renderBranch() { if (!S.rootId) return; update(null, false); if (S.tab === 'list') renderOutline(); }
@@ -473,6 +473,7 @@ function openPanel(id) {
   }).join('') + '</div>' : '<p class="empty-note">No children recorded yet.</p>';
   h += '</section>';
 
+  if (!dead) h += profileSectionHTML(id);
   h += '<section class="p-section"><h3>Actions</h3><div class="actions">';
   if (canAddChild(id)) h += btn('add', 'primary', 'i-add', 'Add child');
   if (canEdit(id)) h += btn('edit', 'ghost', 'i-edit', S.isAdmin ? 'Edit details' : 'Edit name');
@@ -516,7 +517,7 @@ $('#panel').addEventListener('click', e => {
   if (!act) return;
   ({ add: () => addChild(id), edit: () => editPerson(id), center: () => { openBranch(id); },
      claim: () => claimPerson(id), link: () => linkAccount(id), delete: () => deletePerson(id),
-     help: () => offerHelp(id), report: () => shareNews(id), photo: () => pickPhoto(id), rmphoto: () => removePhoto(id) })[act.dataset.act]?.();
+     help: () => offerHelp(id), report: () => shareNews(id), photo: () => pickPhoto(id), rmphoto: () => removePhoto(id), profile: () => editProfile(id) })[act.dataset.act]?.();
 });
 (() => { let y0 = null; const p = $('#panel');
   p.addEventListener('touchstart', e => { y0 = p.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
@@ -832,7 +833,7 @@ async function sendInvites(a) {
   toast(`Calendar invitations sent to ${emails.length} family member${emails.length === 1 ? '' : 's'}`);
 }
 const memberLabel = m => `${m.displayName || m.personName || m.email}${m.personName && m.displayName ? ` (${m.personName})` : ''}`;
-function newAnnouncement() {
+function newAnnouncement({ preselect = [] } = {}) {
   const others = S.members.filter(m => m.email !== S.email).sort((a, b) => memberLabel(a).localeCompare(memberLabel(b)));
   formDialog({
     title: 'New family announcement', ok: 'Publish announcement',
@@ -841,17 +842,26 @@ function newAnnouncement() {
       { name: 'title', label: 'Title', required: true, max: 140, help: 'e.g. Wedding of Maria and Johannes' },
       { raw: `<div class="field-row">${field({ name: 'date', label: 'Date', type: 'date', required: true, value: todayStr() })}${field({ name: 'location', label: 'Place', max: 200 })}</div>` },
       { raw: `<div class="field-row">${field({ name: 'time', label: 'Start time (optional)', type: 'time' })}${field({ name: 'endTime', label: 'End time (optional)', type: 'time' })}</div>` },
+      { raw: `<div class="field"><label for="f-mapUrl">Map location (optional)</label><div style="display:flex;gap:6px"><input id="f-mapUrl" name="mapUrl" maxlength="300" placeholder="Google Maps link or coordinates" autocomplete="off" style="flex:1"><button type="button" class="btn small" id="geo-btn"><svg class="ico" aria-hidden="true"><use href="#i-target"/></svg>Use my location</button></div><span class="help">Paste a Google Maps link, or press “Use my location” while you are at the place.</span></div>` },
       { name: 'details', label: 'Details', type: 'textarea', rows: 4, max: 3000 },
+      { name: 'tasks', label: 'Tasks where you need helpers (optional)', type: 'textarea', rows: 3, max: 1500, help: 'One per line, with how many people, e.g. “Cooking – 6” or “Setting up tents – 4”. Relatives can volunteer.' },
     ],
     after: `<div class="field"><span class="lbl">Who should see it?</span>
-        <div class="radio-row"><label><input type="radio" name="aud" value="all" checked> Whole family</label>
-        <label><input type="radio" name="aud" value="some"> Selected members</label></div></div>
-      <div class="field" id="pick-wrap" hidden><label for="pick-filter">Choose family members (${others.length})</label>
-        <input id="pick-filter" type="search" placeholder="Filter names…" autocomplete="off">
-        <div class="member-pick" id="member-pick">${others.length ? others.map(m => `<label data-n="${esc(memberLabel(m).toLowerCase())}"><input type="checkbox" name="who[]" value="${esc(m.email)}"> ${esc(memberLabel(m))}</label>`).join('') : '<p class="empty-note">No other verified members yet.</p>'}</div></div>
+        <div class="radio-row"><label><input type="radio" name="aud" value="all" ${preselect.length ? '' : 'checked'}> Whole family</label>
+        <label><input type="radio" name="aud" value="some" ${preselect.length ? 'checked' : ''}> Selected members</label></div></div>
+      <div class="field" id="pick-wrap" ${preselect.length ? '' : 'hidden'}><label for="pick-filter">Choose family members (${others.length})</label>
+        <div class="filter-row" style="margin-bottom:6px"><input id="pick-filter" type="search" placeholder="Filter names…" autocomplete="off" style="flex:1;height:38px;border:1px solid #cfd2d8;border-radius:8px;padding:0 10px">
+          <select id="pick-skill" aria-label="Select by skill or availability" style="height:38px;border:1px solid #cfd2d8;border-radius:8px"><option value="">Select by…</option><option value="@help">Available to help</option><option value="@all">Everyone</option><option value="@none">Nobody</option>${[...new Set([...S.profiles.values()].flatMap(d => d.skills || []))].sort().map(k => `<option value="${esc(k)}">Skill: ${esc(k)}</option>`).join('')}</select></div>
+        <div class="member-pick" id="member-pick">${others.length ? others.map(m => `<label data-n="${esc(memberLabel(m).toLowerCase())}" data-pid="${esc(m.personId || '')}"><input type="checkbox" name="who[]" value="${esc(m.email)}" ${preselect.includes(m.email) ? 'checked' : ''}> ${esc(memberLabel(m))}</label>`).join('') : '<p class="empty-note">No other verified members yet.</p>'}</div></div>
       <div class="field check"><input id="f-invite" name="invite" type="checkbox" checked><label for="f-invite">Also email Google Calendar invitations (sent from your own Google Calendar)</label></div>`,
     onOpen: () => {
       document.querySelectorAll('input[name=aud]').forEach(r => r.onchange = () => { $('#pick-wrap').hidden = document.querySelector('input[name=aud]:checked').value !== 'some'; });
+      $('#pick-skill').onchange = e => { const v = e.target.value; if (!v) return;
+        document.querySelectorAll('#member-pick label').forEach(l => { const d = S.profiles.get(l.dataset.pid) || {}, cb = l.querySelector('input');
+          if (v === '@all') cb.checked = true; else if (v === '@none') cb.checked = false; else if (v === '@help' ? d.availableToHelp : (d.skills || []).includes(v)) cb.checked = true; });
+        e.target.value = ''; };
+      $('#geo-btn').onclick = () => { if (!navigator.geolocation) return toast('Location is not available on this device', true);
+        toast('Finding your location…'); navigator.geolocation.getCurrentPosition(p => { $('#f-mapUrl').value = p.coords.latitude.toFixed(6) + ',' + p.coords.longitude.toFixed(6); toast('Location added'); }, () => toast('Could not get your location. Allow location access and try again.', true), { enableHighAccuracy: true, timeout: 15000 }); };
       $('#pick-filter').oninput = e => { const t = e.target.value.toLowerCase(); document.querySelectorAll('#member-pick label').forEach(l => l.hidden = !l.dataset.n.includes(t)); };
     },
     onSubmit: async v => {
@@ -859,7 +869,7 @@ function newAnnouncement() {
       const all = v.aud !== 'some';
       const picked = [].concat(v['who[]'] || []);
       if (!all && !picked.length) { toast('Please choose at least one family member', true); return false; }
-      const data = { type: v.type, title, date: v.date, time: v.time || '', endTime: v.endTime || '', location: clean(v.location), details: (v.details || '').trim(),
+      const data = { type: v.type, title, date: v.date, time: v.time || '', endTime: v.endTime || '', location: clean(v.location), details: (v.details || '').trim(), mapUrl: clean(v.mapUrl).slice(0, 300), tasks: parseTasks(v.tasks),
         audienceAll: all, audienceEmails: all ? [] : picked, createdByEmail: S.email, createdByName: S.user.displayName || '', createdAt: serverTimestamp() };
       const ref = await addDoc(collection(db, 'announcements'), data);
       toast('Announcement published');
@@ -898,10 +908,12 @@ function annCard(a, i, today) {
       <h3>${esc(a.title)}</h3>
       <div class="meta"><span><svg class="ico" aria-hidden="true"><use href="#i-calendar"/></svg>${esc(fmtDate(a.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</span>
         ${a.time ? `<span><svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg>${esc(a.time)}${a.endTime ? '–' + esc(a.endTime) : ''}</span>` : ''}
-        ${a.location ? `<span><svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg>${esc(a.location)}</span>` : ''}</div>
+        ${a.location || a.mapUrl ? `<span><svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg>${esc(a.location || 'Location')}</span>` : ''}</div>
       ${a.details ? `<p class="details">${esc(a.details)}</p>` : ''}
+      ${tasksHTML(a)}
       <p class="foot">Shared by ${esc(a.createdByName || a.createdByEmail)} · ${a.audienceAll ? 'Whole family' : `${a.audienceEmails.length} invited`}${a.invitesSentAt ? ` · <span class="badge green">Invitations sent</span>` : ''}</p>
       <div class="row">
+        ${mapsLink(a) ? `<a class="btn small" href="${esc(mapsLink(a))}" target="_blank" rel="noopener"><svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg>Map &amp; directions</a>` : ''}
         <a class="btn small ghost" href="${esc(gcalLink(a))}" target="_blank" rel="noopener"><svg class="ico" aria-hidden="true"><use href="#i-calendar"/></svg>Add to Google Calendar</a>
         <button class="btn small ghost" data-ics="${a.id}"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>Phone calendar (.ics)</button>
         ${canManage ? `<button class="btn small primary" data-invite="${a.id}"><svg class="ico" aria-hidden="true"><use href="#i-send"/></svg>${a.invitesSentAt ? 'Send invitations again' : 'Send calendar invitations'}</button>
@@ -923,6 +935,8 @@ $('#news-body').addEventListener('click', async e => {
     else if (t.dataset.n === 'new') newAnnouncement();
     else if (t.dataset.n === 'signin') signIn();
     else if (t.dataset.n === 'findme') findMyself();
+    else if (t.dataset.vol) { t.disabled = true; await volunteer(t.dataset.vol, t.dataset.task); }
+    else if (t.dataset.unvol) { t.disabled = true; await unvolunteer(t.dataset.unvol); }
     else if (t.dataset.ics) downloadIcs(S.ann.get(t.dataset.ics));
     else if (t.dataset.invite) { t.disabled = true; await sendInvites(S.ann.get(t.dataset.invite)); }
     else if (t.dataset.delann) {
@@ -1003,16 +1017,504 @@ $('#admin-body').addEventListener('click', async e => {
 });
 
 /* ================= views & badges ================= */
+/* ================= profiles (self-shared, members only) ================= */
+const THIS_YEAR = new Date().getFullYear();
+const EMPLOYMENT = [['', 'Not shared'], ['employed', 'Employed'], ['self', 'Self-employed / business'], ['unemployed', 'Unemployed'], ['student', 'Student / learner'], ['retired', 'Retired / pensioner'], ['home', 'Home-maker / carer'], ['other', 'Other']];
+const PROFESSIONS = ['Engineer', 'Doctor', 'Nurse', 'Pharmacist', 'Teacher / lecturer', 'Lawyer', 'Accountant / finance', 'IT / software', 'Police / military', 'Pastor / church', 'Farmer', 'Artisan / trades', 'Business owner', 'Civil servant', 'Driver', 'Other'];
+const EDUCATION = [['', 'Not shared'], ['primary', 'Primary school'], ['secondary', 'Secondary school'], ['certificate', 'Certificate / diploma'], ['degree', 'Degree'], ['postgrad', 'Postgraduate']];
+const SKILLS = ['Plumbing', 'Building / bricklaying', 'Welding', 'Electrical', 'Carpentry', 'Mechanic', 'Painting', 'Tiling', 'Roofing', 'Tailoring / sewing', 'Hairdressing', 'Cooking / catering', 'Baking', 'Driving', 'Photography', 'Music / DJ', 'Computers / IT', 'Phone repair', 'Bookkeeping', 'Tutoring', 'First aid / nursing', 'Crop farming', 'Livestock', 'Sales', 'Event planning', 'Cleaning', 'Gardening', 'Security'];
+const HELP = ['Household chores', 'Childcare', 'Elder care', 'Cooking for events', 'Transport / lifts', 'Building & repairs', 'Event set-up', 'Farming / cattle', 'Homework help', 'Errands', 'Prayer & counselling'];
+const BUSINESS = ['Pharmacy', 'Shop / retail', 'Salon / barber', 'Restaurant / bar', 'Transport / taxi', 'Construction', 'Farm', 'Clinic / health', 'Accommodation', 'Services', 'Other'];
+const AGE_GROUPS = [['child', 'Children', '0–14', a => a < 15, '#5b8def'], ['youth', 'Youth', '15–35', a => a >= 15 && a <= 35, '#1d6b45'], ['adult', 'Adults', '36–59', a => a >= 36 && a <= 59, '#e0a521'], ['elder', 'Elders', '60+', a => a >= 60, '#b5245f']];
+const prof = id => S.profiles.get(id) || null;
+const ageOf = id => { const y = prof(id)?.birthYear; return y ? THIS_YEAR - y : null; };
+const ageGroup = id => { const a = ageOf(id); if (a == null) return null; return AGE_GROUPS.find(g => g[3](a))?.[0] || null; };
+const empLabel = v => EMPLOYMENT.find(e => e[0] === v)?.[1] || '';
+const eduLabel = v => EDUCATION.find(e => e[0] === v)?.[1] || '';
+const telHref = n => 'tel:' + String(n).replace(/[^\d+]/g, '');
+const waHref = n => { let d = String(n).replace(/\D/g, ''); if (d.startsWith('0')) d = '264' + d.slice(1); return 'https://wa.me/' + d; };
+const ownerEmailOf = pid => S.members.find(m => m.personId === pid)?.email || null;
+
+function checkGrid(name, options, selected = []) {
+  return `<div class="check-grid">${options.map(o => `<label><input type="checkbox" name="${name}[]" value="${esc(o)}" ${selected.includes(o) ? 'checked' : ''}> ${esc(o)}</label>`).join('')}</div>`;
+}
+function editProfile(id) {
+  const p = P(id), d = prof(id) || {};
+  const extraSkills = (d.skills || []).filter(s => !SKILLS.includes(s)).join(', ');
+  const self = S.myPersonId === id;
+  formDialog({
+    title: self ? 'Your profile' : `Profile of ${p.name}`, ok: 'Save profile',
+    html: `<p class="lead">Shared only with verified Okalyashanu family members, so relatives can find help, skills and opportunities. Fill in only what you are comfortable sharing.</p>`,
+    after: `
+      <fieldset class="fs"><legend>About</legend>
+        <div class="field-row">${field({ name: 'birthYear', label: 'Year of birth', type: 'number', value: d.birthYear || '' })}
+          ${field({ name: 'gender', label: 'Gender', type: 'select', value: d.gender || '', options: [['', 'Not shared'], ['female', 'Female'], ['male', 'Male']] })}</div>
+        ${field({ name: 'location', label: 'Where do you live?', value: d.location || '', help: 'Town or village, region, e.g. Oshakati, Oshana' })}
+        ${field({ name: 'about', label: 'A few words about yourself', type: 'textarea', value: d.about || '', max: 1000 })}
+      </fieldset>
+      <fieldset class="fs"><legend>Contact (members only)</legend>
+        <div class="field-row">${field({ name: 'phone', label: 'Phone', type: 'tel', value: d.phone || '' })}${field({ name: 'whatsapp', label: 'WhatsApp', type: 'tel', value: d.whatsapp || '' })}</div>
+        ${field({ name: 'email', label: 'Email', type: 'email', value: d.email || '' })}
+      </fieldset>
+      <fieldset class="fs"><legend>Work &amp; education</legend>
+        <div class="field-row">${field({ name: 'employment', label: 'Work status', type: 'select', value: d.employment || '', options: EMPLOYMENT })}
+          ${field({ name: 'profession', label: 'Profession', type: 'select', value: d.profession || '', options: [['', 'Not shared'], ...PROFESSIONS.map(x => [x, x])] })}</div>
+        <div class="field-row">${field({ name: 'occupation', label: 'Job title / what you do', value: d.occupation || '', help: 'e.g. Civil engineer at NamWater' })}
+          ${field({ name: 'education', label: 'Highest education', type: 'select', value: d.education || '', options: EDUCATION })}</div>
+        <div class="field check"><input id="f-seek" name="seekingJob" type="checkbox" ${d.seekingJob ? 'checked' : ''}><label for="f-seek">I am looking for a job or work opportunities</label></div>
+        ${field({ name: 'jobInterests', label: 'What kind of work?', value: d.jobInterests || '', max: 500 })}
+      </fieldset>
+      <fieldset class="fs"><legend>Skills</legend>
+        ${checkGrid('skills', SKILLS, d.skills || [])}
+        ${field({ name: 'otherSkills', label: 'Other skills', value: extraSkills, help: 'Separate with commas' })}
+      </fieldset>
+      <fieldset class="fs"><legend>Helping the family</legend>
+        <div class="field check"><input id="f-help" name="availableToHelp" type="checkbox" ${d.availableToHelp ? 'checked' : ''}><label for="f-help">I am available to help family members</label></div>
+        ${checkGrid('helpWith', HELP, d.helpWith || [])}
+      </fieldset>
+      <fieldset class="fs"><legend>Business</legend>
+        <div class="field-row">${field({ name: 'businessName', label: 'Business name', value: d.businessName || '' })}
+          ${field({ name: 'businessType', label: 'Type', type: 'select', value: d.businessType || '', options: [['', 'None'], ...BUSINESS.map(x => [x, x])] })}</div>
+        ${field({ name: 'businessLocation', label: 'Business location', value: d.businessLocation || '' })}
+        ${field({ name: 'businessInfo', label: 'What do you offer?', type: 'textarea', value: d.businessInfo || '', max: 500 })}
+      </fieldset>`,
+    onSubmit: async v => {
+      const list = k => [].concat(v[k + '[]'] || []);
+      const skills = [...new Set([...list('skills'), ...String(v.otherSkills || '').split(',').map(clean).filter(Boolean)])].slice(0, 30);
+      const by = parseInt(v.birthYear, 10);
+      const data = { updatedAt: serverTimestamp(), updatedBy: S.user.uid, skills, helpWith: list('helpWith').slice(0, 20), seekingJob: !!v.seekingJob, availableToHelp: !!v.availableToHelp };
+      if (by > 1900 && by <= THIS_YEAR) data.birthYear = by;
+      for (const k of ['gender', 'location', 'phone', 'whatsapp', 'email', 'occupation', 'profession', 'employment', 'education', 'jobInterests', 'businessName', 'businessType', 'businessLocation']) { const x = clean(v[k]).slice(0, 200); if (x) data[k] = x; }
+      for (const k of ['about', 'businessInfo']) { const x = String(v[k] || '').trim().slice(0, k === 'about' ? 1000 : 500); if (x) data[k] = x; }
+      await setDoc(doc(db, 'profiles', id), data);
+      toast('Profile saved. Thank you for sharing!');
+    }
+  });
+}
+function profileSectionHTML(id) {
+  const d = prof(id);
+  if (!canSeePhotos()) return '';
+  const rows = [];
+  const add = (k, v) => { if (v) rows.push(`<dt>${k}</dt><dd>${v}</dd>`); };
+  if (d) {
+    const a = ageOf(id);
+    add('Age', a != null && !isDead(id) ? `${a} (born ${d.birthYear})` : d.birthYear ? `Born ${d.birthYear}` : '');
+    add('Lives in', esc(d.location || ''));
+    add('Work', esc([empLabel(d.employment), d.occupation].filter(Boolean).join(' · ')));
+    add('Profession', esc(d.profession || ''));
+    add('Education', esc(eduLabel(d.education)));
+    if (d.seekingJob) add('Looking for', `<span class="chip pink">Looking for work</span> ${esc(d.jobInterests || '')}`);
+    if ((d.skills || []).length) add('Skills', `<span class="chips">${d.skills.map(s => `<span class="chip">${esc(s)}</span>`).join('')}</span>`);
+    if (d.availableToHelp) add('Can help with', `<span class="chips"><span class="chip green">Available to help</span>${(d.helpWith || []).map(s => `<span class="chip">${esc(s)}</span>`).join('')}</span>`);
+    if (d.businessName || d.businessType) add('Business', esc([d.businessName, d.businessType, d.businessLocation].filter(Boolean).join(' · ')) + (d.businessInfo ? `<br><span class="muted">${esc(d.businessInfo)}</span>` : ''));
+    add('About', d.about ? `<span style="white-space:pre-wrap">${esc(d.about)}</span>` : '');
+  }
+  const contacts = chatButton(id) + (d ? contactButtons(d) : '');
+  return `<section class="p-section"><h3>Profile</h3>${rows.length ? `<dl class="facts">${rows.join('')}</dl>` : `<p class="empty-note">${canPhoto(id) ? 'No profile shared yet. Add skills, work and contact details so relatives can find each other.' : 'No profile shared yet.'}</p>`}
+    ${contacts ? `<div class="actions" style="margin-top:10px">${contacts}</div>` : ''}
+    ${canPhoto(id) ? `<div class="actions" style="margin-top:10px">${btn('profile', 'primary small', 'i-user', d ? 'Edit profile' : 'Add profile')}</div>` : ''}</section>`;
+}
+function contactButtons(d) {
+  let h = '';
+  if (d.phone) h += `<a class="btn small" href="${telHref(d.phone)}"><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg>Call</a>`;
+  if (d.whatsapp) h += `<a class="btn small" href="${waHref(d.whatsapp)}" target="_blank" rel="noopener"><svg class="ico" aria-hidden="true"><use href="#i-chat"/></svg>WhatsApp</a>`;
+  if (d.email) h += `<a class="btn small" href="mailto:${esc(d.email)}"><svg class="ico" aria-hidden="true"><use href="#i-mail"/></svg>Email</a>`;
+  return h;
+}
+
+/* ================= dashboard ================= */
+function living() { return [...S.persons.values()].filter(p => !p.deceased); }
+function tally(ids, fn) { const m = new Map(); for (const id of ids) for (const k of [].concat(fn(id) || [])) if (k) m.set(k, (m.get(k) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1]); }
+function barsHTML(rows, { filter, max = 8, color } = {}) {
+  if (!rows.length) return '<p class="empty-chart">Nothing shared yet.</p>';
+  const top = Math.max(...rows.map(r => r[1]));
+  return `<div class="bars">${rows.slice(0, max).map(([k, n, label]) => {
+    const inner = `<span class="bl">${esc(label || k)}</span><span class="track"><span class="fill" data-w="${Math.round(n / top * 100)}" style="--c:${color || 'var(--accent)'}"></span></span><span class="n">${n}</span>`;
+    return filter ? `<button class="bar" data-f="${esc(filter)}" data-v="${esc(k)}" title="Show these people">${inner}</button>` : `<div class="bar">${inner}</div>`;
+  }).join('')}</div>`;
+}
+function colsHTML(rows, filter) {
+  const top = Math.max(1, ...rows.map(r => r[1]));
+  return `<div class="cols">${rows.map(([k, n, label, sub, c]) => `<${filter ? `button data-f="${filter}" data-v="${k}"` : 'div'} class="col"><span class="cn">${n}</span><span class="cfill" data-h="${Math.round(n / top * 100)}" style="--c:${c || 'var(--accent)'}"></span><span class="cl">${esc(label)}${sub ? `<br>${esc(sub)}` : ''}</span></${filter ? 'button' : 'div'}>`).join('')}</div>`;
+}
+function kpi(icon, v, l, s = '', cls = '', filter = '') {
+  return `<${filter ? `button data-f="${filter}" data-v="1"` : 'div'} class="kpi ${cls}"><svg class="ico" aria-hidden="true"><use href="#${icon}"/></svg><span class="v" data-n="${v}">0</span><span class="l">${l}</span>${s ? `<span class="s">${s}</span>` : ''}</${filter ? 'button' : 'div'}>`;
+}
+function renderDashboard() {
+  if (!S.rootId) return;
+  const st = S.stats || {}, live = living(), liveIds = live.map(p => p.id);
+  const members = canSeePhotos();
+  const withProf = liveIds.filter(id => prof(id));
+  const known = liveIds.filter(id => ageOf(id) != null);
+  const ag = Object.fromEntries(AGE_GROUPS.map(g => [g[0], known.filter(id => ageGroup(id) === g[0]).length]));
+  const count = f => withProf.filter(id => f(prof(id))).length;
+  let k = kpi('i-people', S.persons.size, 'People in the tree') + kpi('i-layers', (st.maxGen ?? 0) + 1, 'Generations') + kpi('i-candle', st.memory || 0, 'In loving memory', '', 'mem');
+  if (members) {
+    k += kpi('i-user', withProf.length, 'Profiles shared', `${live.length ? Math.round(withProf.length / live.length * 100) : 0}% of living relatives`, '', 'all')
+      + kpi('i-chart', ag.youth, 'Young people', 'aged 15–35', 'gold', 'age:youth')
+      + kpi('i-briefcase', count(d => d.employment === 'unemployed'), 'Unemployed', '', 'warn', 'emp:unemployed')
+      + kpi('i-search', count(d => d.seekingJob), 'Looking for work', '', 'warn', 'flag:seeking')
+      + kpi('i-hand', count(d => d.availableToHelp), 'Available to help', '', '', 'flag:help')
+      + kpi('i-tool', count(d => (d.skills || []).length), 'With skills listed', '', '', 'flag:skills')
+      + kpi('i-store', count(d => d.businessName || d.businessType), 'Businesses', '', 'gold', 'flag:business');
+  }
+  $('#kpis').innerHTML = k;
+  const gens = Array.from({ length: (st.maxGen ?? 0) + 1 }, (_, g) => [String(g), 0, `Gen ${g + 1}`, '', genColor(g)]);
+  for (const [id, g] of S.depth) gens[g] && gens[g][1]++;
+  let c = `<div class="chart"><h3>People per generation</h3><p class="cap">From the family tree</p>${colsHTML(gens)}</div>`;
+  if (members) {
+    c += `<div class="chart"><h3>Age groups</h3><p class="cap">${known.length} of ${live.length} living relatives shared their year of birth</p>${colsHTML(AGE_GROUPS.map(g => [g[0], ag[g[0]], g[1], g[2], g[4]]), 'age')}</div>`;
+    c += `<div class="chart"><h3>Work status</h3><p class="cap">Tap a bar to see who</p>${barsHTML(tally(withProf, id => prof(id).employment).map(([kk, n]) => [kk, n, empLabel(kk)]), { filter: 'emp' })}</div>`;
+    c += `<div class="chart"><h3>Skills in the family</h3><p class="cap">Who to call for a plumber, builder, welder…</p>${barsHTML(tally(withProf, id => prof(id).skills), { filter: 'skill', max: 10, color: '#e0a521' })}</div>`;
+    c += `<div class="chart"><h3>Professions</h3><p class="cap">Engineers, doctors, teachers and more</p>${barsHTML(tally(withProf, id => prof(id).profession), { filter: 'profession', max: 10, color: '#5b8def' })}</div>`;
+    c += `<div class="chart"><h3>Help on offer</h3><p class="cap">Relatives available to help with…</p>${barsHTML(tally(withProf.filter(id => prof(id).availableToHelp), id => prof(id).helpWith), { filter: 'help', max: 8, color: '#1d6b45' })}</div>`;
+    c += `<div class="chart"><h3>Businesses</h3><p class="cap">Family-owned businesses by type</p>${barsHTML(tally(withProf, id => prof(id).businessType), { filter: 'btype', max: 8, color: '#b5245f' })}</div>`;
+    c += `<div class="chart"><h3>Where the family lives</h3><p class="cap">Top places</p>${barsHTML(tally(withProf, id => clean(prof(id).location).split(',')[0]), { filter: 'loc', max: 8, color: '#3d405b' })}</div>`;
+    $('#dash-note').textContent = withProf.length < 20 ? 'The more relatives share their profile, the more useful these numbers become.' : '';
+  } else {
+    c += `<div class="chart"><h3>Family statistics</h3><p class="cap">Ages, work, skills, professions and businesses</p><p class="empty-chart">Sign in and get verified as a family member to see who can help, who is looking for work, and the skills in the family.</p>${S.user ? '' : '<button class="btn primary small" data-b="signin">Sign in with Google</button>'}</div>`;
+    $('#dash-note').textContent = '';
+  }
+  $('#charts').innerHTML = c;
+  renderOnline();
+  // visual effects: count up, grow bars
+  document.querySelectorAll('#kpis .v').forEach(el => countUp(el, +el.dataset.n));
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    document.querySelectorAll('#charts .fill').forEach((el, i) => setTimeout(() => el.style.width = el.dataset.w + '%', i * 30));
+    document.querySelectorAll('#charts .cfill').forEach((el, i) => setTimeout(() => el.style.height = Math.max(2, el.dataset.h) + '%', i * 60));
+  }));
+}
+function applyDashFilter(f, v) {
+  S.pf = { q: '', skill: '', profession: '', emp: '', age: '', help: '', btype: '', loc: '', flags: new Set() };
+  const [kind, val] = f.includes(':') ? f.split(':') : [f, v];
+  if (kind === 'flag') S.pf.flags.add(val);
+  else if (kind !== 'all') S.pf[kind] = val;
+  setView('people');
+}
+$('#view-tree').addEventListener('click', e => {
+  const b = e.target.closest('[data-f]'); if (b) return applyDashFilter(b.dataset.f, b.dataset.v);
+  if (e.target.closest('#charts [data-b=signin]')) signIn();
+});
+
+/* ================= people & skills directory ================= */
+S.pf = { q: '', skill: '', profession: '', emp: '', age: '', help: '', btype: '', loc: '', flags: new Set() };
+function peopleMatches() {
+  const f = S.pf, q = f.q.toLowerCase();
+  return [...S.profiles.keys()].filter(id => S.persons.has(id) && !isDead(id)).filter(id => {
+    const d = prof(id), p = P(id);
+    if (q && ![p.name, d.occupation, d.profession, d.location, d.businessName, d.businessType, d.jobInterests, d.about, ...(d.skills || []), ...(d.helpWith || [])].join(' ').toLowerCase().includes(q)) return false;
+    if (f.skill && !(d.skills || []).includes(f.skill)) return false;
+    if (f.profession && d.profession !== f.profession) return false;
+    if (f.emp && d.employment !== f.emp) return false;
+    if (f.age && ageGroup(id) !== f.age) return false;
+    if (f.help && !(d.availableToHelp && (d.helpWith || []).includes(f.help))) return false;
+    if (f.btype && d.businessType !== f.btype) return false;
+    if (f.loc && clean(d.location).split(',')[0] !== f.loc) return false;
+    if (f.flags.has('seeking') && !d.seekingJob) return false;
+    if (f.flags.has('help') && !d.availableToHelp) return false;
+    if (f.flags.has('business') && !(d.businessName || d.businessType)) return false;
+    if (f.flags.has('skills') && !(d.skills || []).length) return false;
+    return true;
+  }).sort((a, b) => P(a).name.localeCompare(P(b).name));
+}
+function opt(list, cur, all) { return `<option value="">${all}</option>` + list.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join(''); }
+function renderPeople() {
+  const body = $('#people-body');
+  if (!S.user) { body.innerHTML = emptyCard('i-people', 'The family directory is for verified family members.', `<button class="btn primary" data-p="signin">Sign in with Google</button>`); return; }
+  if (!canSeePhotos()) { body.innerHTML = emptyCard('i-me', S.myClaim ? `Once the admin verifies you as <strong>${esc(S.myClaim.personName)}</strong>, you can see and share profiles here.` : 'First show us who you are in the tree, then the admin will verify you.', S.myClaim ? '' : `<button class="btn primary" data-p="findme">Find myself</button>`); return; }
+  const f = S.pf, ids = [...S.profiles.keys()].filter(id => S.persons.has(id));
+  const allSkills = [...new Set([...SKILLS, ...ids.flatMap(id => prof(id).skills || [])])].sort();
+  const locs = tally(ids, id => clean(prof(id).location).split(',')[0]).map(r => r[0]);
+  const res = peopleMatches();
+  const keepFocus = document.activeElement?.id === 'pf-q';
+  body.innerHTML = `<div class="filters">
+      <div class="filter-row">
+        <input type="search" id="pf-q" placeholder="Search name, skill, job, place or business" value="${esc(f.q)}" aria-label="Search profiles">
+        ${S.myPersonId ? btn('myprofile', 'primary small', 'i-user', 'My profile') : ''}
+      </div>
+      <div class="filter-row">
+        <select data-k="skill" aria-label="Skill">${opt(allSkills.map(s => [s, s]), f.skill, 'Any skill')}</select>
+        <select data-k="profession" aria-label="Profession">${opt(PROFESSIONS.map(s => [s, s]), f.profession, 'Any profession')}</select>
+        <select data-k="emp" aria-label="Work status">${opt(EMPLOYMENT.slice(1), f.emp, 'Any work status')}</select>
+        <select data-k="age" aria-label="Age group">${opt(AGE_GROUPS.map(g => [g[0], `${g[1]} (${g[2]})`]), f.age, 'Any age')}</select>
+        <select data-k="help" aria-label="Help with">${opt(HELP.map(s => [s, s]), f.help, 'Any help')}</select>
+        <select data-k="btype" aria-label="Business type">${opt(BUSINESS.map(s => [s, s]), f.btype, 'Any business')}</select>
+        <select data-k="loc" aria-label="Place">${opt(locs.map(s => [s, s]), f.loc, 'Anywhere')}</select>
+      </div>
+      <div class="filter-row">${[['seeking', 'Looking for work'], ['help', 'Available to help'], ['business', 'Has a business'], ['skills', 'Has skills']].map(([k, l]) => `<button class="toggle" data-flag="${k}" aria-pressed="${f.flags.has(k)}">${l}</button>`).join('')}
+        <button class="btn ghost small" data-p="clear">Clear filters</button></div>
+    </div>
+    <div class="result-bar"><span><strong>${res.length}</strong> ${res.length === 1 ? 'person' : 'people'} found · ${S.profiles.size} profiles shared</span>
+      ${res.length ? `<button class="btn small" data-p="event"><svg class="ico" aria-hidden="true"><use href="#i-calendar"/></svg>Invite these people to an event</button>` : ''}</div>
+    ${res.length ? `<div class="cards">${res.slice(0, 120).map((id, i) => personCard(id, i)).join('')}</div>` : emptyCard('i-search', ids.length ? 'No one matches these filters.' : 'No profiles shared yet. Be the first!', S.myPersonId ? btn('myprofile', 'primary', 'i-user', 'Share my profile') : '')}`;
+  if (keepFocus) { const q = $('#pf-q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+}
+function personCard(id, i) {
+  const p = P(id), d = prof(id), a = ageOf(id);
+  const flags = [d.seekingJob ? '<span class="chip pink">Looking for work</span>' : '', d.availableToHelp ? '<span class="chip green">Available to help</span>' : '', d.employment === 'unemployed' ? '<span class="chip">Unemployed</span>' : '', S.myPersonId === id ? '<span class="chip gold">You</span>' : '', ownerEmailOf(id) && isOnline(ownerEmailOf(id)) ? '<span class="chip green">● Online</span>' : ''].join('');
+  return `<article class="pcard" style="animation-delay:${Math.min(i * 25, 400)}ms">
+    <div class="pcard-h">${dotHTML(id)}<div><b>${esc(p.name)}</b><small>${[a != null ? a + ' yrs' : '', d.location].filter(Boolean).map(esc).join(' · ') || 'Generation ' + ((S.depth.get(id) || 0) + 1)}</small></div></div>
+    ${flags ? `<div class="chips">${flags}</div>` : ''}
+    ${d.occupation || d.profession || d.employment ? `<div class="line"><svg class="ico" aria-hidden="true"><use href="#i-briefcase"/></svg><span>${esc([d.occupation, d.profession, empLabel(d.employment)].filter(Boolean).join(' · '))}</span></div>` : ''}
+    ${(d.skills || []).length ? `<div class="line"><svg class="ico" aria-hidden="true"><use href="#i-tool"/></svg><span class="chips">${d.skills.slice(0, 8).map(s => `<span class="chip">${esc(s)}</span>`).join('')}</span></div>` : ''}
+    ${d.availableToHelp && (d.helpWith || []).length ? `<div class="line"><svg class="ico" aria-hidden="true"><use href="#i-hand"/></svg><span>${esc(d.helpWith.join(', '))}</span></div>` : ''}
+    ${d.businessName || d.businessType ? `<div class="line"><svg class="ico" aria-hidden="true"><use href="#i-store"/></svg><span>${esc([d.businessName, d.businessType, d.businessLocation].filter(Boolean).join(' · '))}</span></div>` : ''}
+    ${d.seekingJob && d.jobInterests ? `<div class="line"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg><span>Looking for: ${esc(d.jobInterests)}</span></div>` : ''}
+    <div class="acts">${chatButton(id)}${contactButtons(d)}<button class="btn small ghost" data-open="${id}">Details</button>${canPhoto(id) ? `<button class="btn small ghost" data-edit-prof="${id}">Edit</button>` : ''}</div>
+  </article>`;
+}
+let pfTimer;
+$('#people-body').addEventListener('input', e => {
+  if (e.target.id === 'pf-q') { clearTimeout(pfTimer); pfTimer = setTimeout(() => { S.pf.q = e.target.value.trim(); renderPeople(); }, 200); }
+});
+$('#people-body').addEventListener('change', e => { const k = e.target.dataset.k; if (k) { S.pf[k] = e.target.value; renderPeople(); } });
+$('#people-body').addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.flag) { S.pf.flags.has(t.dataset.flag) ? S.pf.flags.delete(t.dataset.flag) : S.pf.flags.add(t.dataset.flag); renderPeople(); }
+  else if (t.dataset.open) openPanel(t.dataset.open);
+  else if (t.dataset.editProf) editProfile(t.dataset.editProf);
+  else if (t.dataset.act === 'myprofile') editProfile(S.myPersonId);
+  else if (t.dataset.p === 'clear') { S.pf = { q: '', skill: '', profession: '', emp: '', age: '', help: '', btype: '', loc: '', flags: new Set() }; renderPeople(); }
+  else if (t.dataset.p === 'signin') signIn();
+  else if (t.dataset.p === 'findme') findMyself();
+  else if (t.dataset.p === 'event') {
+    const emails = peopleMatches().map(ownerEmailOf).filter(Boolean);
+    if (!emails.length) return toast('None of these people have a verified account yet, so they cannot get invitations.', true);
+    newAnnouncement({ preselect: emails });
+  }
+});
+
+/* ================= event tasks & volunteers ================= */
+function parseTasks(text) {
+  return String(text || '').split('\n').map(l => l.trim()).filter(Boolean).slice(0, 20).map((l, i) => {
+    const m = l.match(/^(.*?)(?:\s*[-–:x×]\s*(\d{1,3}))?\s*(?:people|persons|ppl)?$/i);
+    return { id: 't' + (i + 1), title: clean(m?.[1] || l).slice(0, 100), needed: Math.min(200, +(m?.[2] || 0)) };
+  });
+}
+function mapsLink(a) {
+  const m = String(a.mapUrl || '').trim();
+  if (/^https?:\/\//i.test(m)) return m;
+  if (/^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(m)) return 'https://www.google.com/maps?q=' + encodeURIComponent(m.replace(/\s/g, ''));
+  return a.location ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(a.location) : '';
+}
+function tasksHTML(a) {
+  if (!(a.tasks || []).length) return '';
+  return `<div class="tasks"><strong style="font-size:.86rem">Help needed</strong>${a.tasks.map(t => {
+    const vs = S.vols.filter(v => v.annId === a.id && v.taskId === t.id), mine = vs.some(v => v.email === S.email);
+    const pct = t.needed ? Math.min(100, Math.round(vs.length / t.needed * 100)) : 0;
+    return `<div class="task"><b>${esc(t.title)}</b><span class="muted" style="font-size:.8rem">${vs.length}${t.needed ? ' / ' + t.needed : ''} volunteer${vs.length === 1 ? '' : 's'}</span>
+      ${t.needed ? `<span class="prog" aria-hidden="true"><i style="width:${pct}%"></i></span>` : ''}
+      ${isMember() ? (mine ? `<button class="btn small" data-unvol="${a.id}__${t.id}">Withdraw</button>` : `<button class="btn small primary" data-vol="${a.id}" data-task="${t.id}"><svg class="ico" aria-hidden="true"><use href="#i-hand"/></svg>I'll help</button>`) : ''}
+      ${vs.length ? `<span class="who">${vs.map(v => esc(v.name || v.email)).join(', ')}</span>` : ''}</div>`;
+  }).join('')}</div>`;
+}
+async function volunteer(annId, taskId) {
+  await setDoc(doc(db, 'volunteers', `${annId}__${taskId}__${S.email}`), { annId, taskId, email: S.email, name: S.user.displayName || '', personId: S.myPersonId || '', createdAt: serverTimestamp() });
+  toast('Thank you for helping!');
+}
+async function unvolunteer(key) { await deleteDoc(doc(db, 'volunteers', `${key}__${S.email}`)); toast('You withdrew from this task'); }
+
+
+/* ================= presence: who is online ================= */
+const ONLINE_MS = 150000;           // seen in the last 2.5 minutes = online
+let presenceTimer = null, presenceTick = null;
+S.presence = new Map(); S.chats = new Map(); S.chatOpen = null; S.chatMsgs = []; S.chatFirst = true;
+let chatMsgUnsub = null;
+const isOnline = em => { const p = S.presence.get(em); return !!(p && p.online && Date.now() - (p.lastSeen?.toMillis?.() || 0) < ONLINE_MS); };
+const onlineList = () => [...S.presence.entries()].filter(([em]) => em !== S.email && isOnline(em)).map(([em, p]) => ({ email: em, ...p })).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+function lastSeenText(em) {
+  if (isOnline(em)) return 'Online now';
+  const t = S.presence.get(em)?.lastSeen?.toMillis?.(); if (!t) return 'Not seen yet';
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 60) return `Active ${Math.max(1, m)} min ago`;
+  if (m < 1440) return `Active ${Math.round(m / 60)} h ago`;
+  return 'Last seen ' + new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+function personName(em) {
+  const m = S.members.find(x => x.email === em), pr = S.presence.get(em), c = S.chats.get(S.chatOpen);
+  return (m?.personId && P(m.personId)?.name) || pr?.name || m?.displayName || m?.personName || c?.names?.[em] || em.split('@')[0];
+}
+const personIdOf = em => S.members.find(x => x.email === em)?.personId || S.presence.get(em)?.personId || null;
+function avatarFor(em) {
+  const pid = personIdOf(em);
+  const dot = pid && S.persons.has(pid) ? dotHTML(pid) : `<span class="dot" aria-hidden="true">${esc(initials(personName(em)))}</span>`;
+  return `<span class="av-wrap">${dot}${isOnline(em) ? '<i class="online-dot" title="Online"></i>' : ''}</span>`;
+}
+async function setPresence(online) {
+  if (!S.email || !(S.isAdmin || S.myPersonId)) return;
+  try { await setDoc(doc(db, 'presence', S.email), { name: (S.myPersonId && P(S.myPersonId)?.name) || S.user?.displayName || '', personId: S.myPersonId || '', online, lastSeen: serverTimestamp() }); } catch (e) { console.warn('presence', e.code || e); }
+}
+function startPresence() {
+  stopPresence();
+  setPresence(!document.hidden);
+  presenceTimer = setInterval(() => { if (!document.hidden) setPresence(true); }, 60000);
+  presenceTick = setInterval(() => { renderOnline(); if (S.view === 'chat') renderChatSide(); }, 30000);
+}
+function stopPresence() { clearInterval(presenceTimer); clearInterval(presenceTick); presenceTimer = presenceTick = null; }
+document.addEventListener('visibilitychange', () => { if (presenceTimer) setPresence(!document.hidden); });
+addEventListener('pagehide', () => { if (presenceTimer) setPresence(false); });
+
+function renderOnline() {
+  const el = $('#online-now'); if (!el) return;
+  if (!(S.isAdmin || S.myPersonId)) { el.innerHTML = ''; el.hidden = true; return; }
+  const on = onlineList();
+  el.hidden = false;
+  el.innerHTML = `<div class="online-head"><span class="live-dot" aria-hidden="true"></span><strong>Online now</strong><span class="muted" style="margin:0">${on.length ? `${on.length} ${on.length === 1 ? 'relative' : 'relatives'}` : 'Nobody else right now'}</span>
+      <button class="btn small ghost" data-goto-chat style="margin-left:auto"><svg class="ico" aria-hidden="true"><use href="#i-chat"/></svg>Open chat</button></div>
+    ${on.length ? `<div class="online-list">${on.slice(0, 40).map(p => `<button class="online-person" data-chat="${esc(p.email)}" title="Chat with ${esc(personName(p.email))}">${avatarFor(p.email)}<span>${esc(personName(p.email).split(' ').slice(0, 2).join(' '))}</span></button>`).join('')}</div>` : ''}`;
+}
+
+/* ================= one-to-one chat ================= */
+const chatIdFor = em => [S.email, em].sort().join('__');
+const otherOf = c => c.members.find(m => m !== S.email) || S.email;
+const ms = t => t?.toMillis?.() || 0;
+const unreadOf = c => c.lastFrom && c.lastFrom !== S.email && ms(c.lastAt) > ms(c.seen?.[S.email]);
+function chatUnreadCount() { return [...S.chats.values()].filter(unreadOf).length; }
+function onChats(snap) {
+  const first = S.chatFirst; S.chatFirst = false;
+  snap.docChanges().forEach(ch => {
+    const c = { id: ch.doc.id, ...ch.doc.data({ serverTimestamps: 'estimate' }) };
+    if (ch.type === 'removed') { S.chats.delete(c.id); return; }
+    S.chats.set(c.id, c);
+    if (!first && unreadOf(c) && !(S.view === 'chat' && S.chatOpen === c.id && !document.hidden))
+      toast(`💬 ${personName(c.lastFrom)}: ${String(c.lastText || '').slice(0, 60)}`);
+  });
+  const open = S.chats.get(S.chatOpen);
+  if (open && S.view === 'chat' && !document.hidden && unreadOf(open)) markSeen(open.id);
+  updateChatBadge();
+  if (S.view === 'chat') renderChatSide();
+}
+function updateChatBadge() { const b = $('#chat-badge'); if (!b) return; const n = chatUnreadCount(); b.hidden = !n; b.textContent = n; }
+function markSeen(id) { setDoc(doc(db, 'chats', id), { seen: { [S.email]: serverTimestamp() } }, { merge: true }).catch(() => {}); }
+
+async function openChat(em) {
+  if (!S.user) return signIn();
+  if (!(S.isAdmin || S.myPersonId)) return toast('Chat is for verified family members. Find yourself in the tree first.', true);
+  if (!em || em === S.email) return;
+  const id = chatIdFor(em);
+  if (!S.chats.has(id)) {
+    try {
+      await setDoc(doc(db, 'chats', id), { members: [S.email, em].sort(), names: { [S.email]: (S.myPersonId && P(S.myPersonId)?.name) || S.user.displayName || '', [em]: personName(em) } }, { merge: true });
+    } catch (e) { return toast(friendlyError(e), true); }
+  }
+  S.chatOpen = id;
+  if (S.view !== 'chat') setView('chat'); else renderChat();
+  listenMessages(id);
+}
+function listenMessages(id) {
+  chatMsgUnsub?.(); S.chatMsgs = []; renderChatMain();
+  chatMsgUnsub = onSnapshot(query(collection(db, 'chats', id, 'messages'), orderBy('at'), limitToLast(300)), s => {
+    if (S.chatOpen !== id) return;
+    S.chatMsgs = s.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
+    renderChatMain();
+    const c = S.chats.get(id); if (c && unreadOf(c) && !document.hidden) markSeen(id);
+  }, e => { console.warn('messages', e.code || e); });
+}
+function closeChatFeed() { chatMsgUnsub?.(); chatMsgUnsub = null; }
+async function sendMessage(text) {
+  text = String(text || '').trim().slice(0, 2000); if (!text || !S.chatOpen) return;
+  const id = S.chatOpen;
+  await addDoc(collection(db, 'chats', id, 'messages'), { from: S.email, text, at: serverTimestamp() });
+  await setDoc(doc(db, 'chats', id), { lastText: text.slice(0, 200), lastAt: serverTimestamp(), lastFrom: S.email, seen: { [S.email]: serverTimestamp() } }, { merge: true });
+}
+
+function renderChat() {
+  const body = $('#chat-body');
+  if (!S.user) { body.innerHTML = emptyCard('i-chat', 'Chat is for verified family members.', `<button class="btn primary" data-c="signin">Sign in with Google</button>`); return; }
+  if (!(S.isAdmin || S.myPersonId)) { body.innerHTML = emptyCard('i-me', S.myClaim ? `Once the admin verifies you as <strong>${esc(S.myClaim.personName)}</strong>, you can chat with relatives here.` : 'First show us who you are in the tree, then the admin will verify you.', S.myClaim ? '' : `<button class="btn primary" data-c="findme">Find myself</button>`); return; }
+  if (!$('#chat-ui')) body.innerHTML = `<div class="chat" id="chat-ui"><aside class="chat-side" id="chat-side"></aside><section class="chat-main" id="chat-main"></section></div>`;
+  renderChatSide(); renderChatMain();
+}
+function renderChatSide() {
+  const side = $('#chat-side'); if (!side) return;
+  const q = (side.querySelector('#chat-find')?.value || '').toLowerCase();
+  const focused = document.activeElement?.id === 'chat-find';
+  const on = onlineList();
+  const convs = [...S.chats.values()].filter(c => c.lastAt || c.id === S.chatOpen).sort((a, b) => ms(b.lastAt) - ms(a.lastAt));
+  const others = S.members.filter(m => m.email !== S.email && (!q || personName(m.email).toLowerCase().includes(q))).sort((a, b) => personName(a.email).localeCompare(personName(b.email)));
+  side.innerHTML = `
+    <div class="chat-sec"><h3><span class="live-dot" aria-hidden="true"></span>Online now (${on.length})</h3>
+      ${on.length ? on.map(p => convRow(p.email, 'Online now')).join('') : '<p class="empty-note">Nobody else is online right now.</p>'}</div>
+    <div class="chat-sec"><h3>Conversations</h3>
+      ${convs.length ? convs.map(c => convRow(otherOf(c), (c.lastFrom === S.email ? 'You: ' : '') + (c.lastText || 'New conversation'), c)).join('') : '<p class="empty-note">No conversations yet.</p>'}</div>
+    <div class="chat-sec"><h3>Start a chat</h3>
+      <input id="chat-find" type="search" class="chat-find" placeholder="Search family members…" value="${esc(q)}" aria-label="Search family members">
+      ${q ? others.slice(0, 30).map(m => convRow(m.email, lastSeenText(m.email))).join('') || '<p class="empty-note">No verified member with that name.</p>' : `<p class="empty-note">${others.length} verified members can chat.</p>`}</div>`;
+  if (focused) { const f = $('#chat-find'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+  $('#chat-ui')?.classList.toggle('has-open', !!S.chatOpen);
+}
+function convRow(em, sub, c) {
+  const id = chatIdFor(em), un = c && unreadOf(c);
+  return `<button class="conv${S.chatOpen === id ? ' on' : ''}${un ? ' unread' : ''}" data-chat="${esc(em)}">${avatarFor(em)}
+    <span class="conv-t"><b>${esc(personName(em))}</b><small>${esc(sub)}</small></span>${un ? '<i class="nbadge">•</i>' : ''}</button>`;
+}
+function renderChatMain() {
+  const main = $('#chat-main'); if (!main) return;
+  const c = S.chats.get(S.chatOpen);
+  if (!S.chatOpen) { main.innerHTML = `<div class="chat-empty">${emptyCard('i-chat', 'Choose someone who is online, or search for a family member to start chatting.')}</div>`; return; }
+  const em = c ? otherOf(c) : S.chatOpen.split('__').find(x => x !== S.email);
+  const pid = personIdOf(em);
+  const box = main.querySelector('.msgs'), atBottom = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  const draft = main.querySelector('#chat-text')?.value || '';
+  const hadFocus = document.activeElement?.id === 'chat-text';
+  let lastDay = '';
+  const msgs = S.chatMsgs.map(m => {
+    const t = m.at?.toDate?.() || new Date(), day = t.toDateString();
+    const sep = day !== lastDay ? `<div class="day-sep">${esc(t.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }))}</div>` : '';
+    lastDay = day;
+    return `${sep}<div class="msg ${m.from === S.email ? 'me' : 'them'}"><p>${esc(m.text)}</p><time>${t.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</time></div>`;
+  }).join('');
+  main.innerHTML = `<header class="chat-h"><button class="icon-act chat-back" data-c="back" aria-label="Back to conversations"><svg class="ico" aria-hidden="true"><use href="#i-up"/></svg></button>
+      ${avatarFor(em)}<div class="conv-t"><b>${esc(personName(em))}</b><small class="${isOnline(em) ? 'is-on' : ''}">${esc(lastSeenText(em))}</small></div>
+      ${pid && S.persons.has(pid) ? `<button class="btn small ghost" data-open="${pid}" style="margin-left:auto">Profile</button>` : ''}</header>
+    <div class="msgs" role="log" aria-live="polite">${msgs || `<p class="empty-note" style="text-align:center;margin:auto">Say hello to ${esc(personName(em).split(' ')[0])} 👋</p>`}</div>
+    <form class="composer" id="chat-form"><textarea id="chat-text" rows="1" maxlength="2000" placeholder="Write a message…" aria-label="Message">${esc(draft)}</textarea>
+      <button class="btn primary" type="submit" aria-label="Send"><svg class="ico" aria-hidden="true"><use href="#i-send"/></svg><span class="send-l">Send</span></button></form>`;
+  const nb = main.querySelector('.msgs'); if (atBottom) nb.scrollTop = nb.scrollHeight;
+  if (hadFocus || innerWidth > 860) { const ta = $('#chat-text'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+}
+$('#chat-body').addEventListener('submit', async e => {
+  if (e.target.id !== 'chat-form') return; e.preventDefault();
+  const ta = $('#chat-text'), text = ta.value; if (!text.trim()) return;
+  ta.value = '';
+  try { await sendMessage(text); } catch (err) { ta.value = text; toast(friendlyError(err), true); }
+});
+$('#chat-body').addEventListener('keydown', e => {
+  if (e.target.id === 'chat-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#chat-form').requestSubmit(); }
+});
+$('#chat-body').addEventListener('input', e => { if (e.target.id === 'chat-find') renderChatSide(); });
+$('#chat-body').addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.c === 'back') { S.chatOpen = null; closeChatFeed(); renderChat(); }
+  else if (t.dataset.c === 'signin') signIn();
+  else if (t.dataset.c === 'findme') findMyself();
+  else if (t.dataset.open) openPanel(t.dataset.open);
+});
+document.addEventListener('click', e => {
+  const c = e.target.closest('[data-chat]'); if (c) { e.preventDefault(); if (!$('#panel').hidden) closePanel(); openChat(c.dataset.chat); return; }
+  if (e.target.closest('[data-goto-chat]')) setView('chat');
+});
+function chatButton(pid, cls = 'small') {
+  const em = ownerEmailOf(pid);
+  if (!em || em === S.email || !(S.isAdmin || S.myPersonId)) return '';
+  return `<button class="btn ${cls}${isOnline(em) ? ' primary' : ''}" data-chat="${esc(em)}"><svg class="ico" aria-hidden="true"><use href="#i-chat"/></svg>${isOnline(em) ? 'Chat · online' : 'Chat'}</button>`;
+}
+
+
 function setView(v) {
   if (v === 'admin' && !S.isAdmin) v = 'tree';
   S.view = v;
   document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.dataset.view === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  ['tree', 'news', 'admin'].forEach(k => { $('#view-' + k).hidden = k !== v; });
-  $('#main').classList.toggle('wide', v !== 'tree'); $('#main').classList.toggle('treemode', v === 'tree');
+  ['tree', 'people', 'chat', 'news', 'admin'].forEach(k => { $('#view-' + k).hidden = k !== v; });
+  scrollTo(0, 0);
   if (v !== 'tree' && !$('#panel').hidden) closePanel();
 
   if (v === 'news') { renderNews(); localStorage.setItem('ft-news-seen', String(Date.now())); }
   if (v === 'admin') renderAdmin();
+  if (v === 'people') renderPeople();
+  if (v === 'chat') { renderChat(); if (S.chatOpen && !chatMsgUnsub) listenMessages(S.chatOpen); const c = S.chats.get(S.chatOpen); if (c && unreadOf(c)) markSeen(c.id); }
+  else closeChatFeed();
+  if (v === 'tree') renderDashboard();
   updateBadges();
 }
 document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view));
@@ -1023,8 +1525,10 @@ function updateBadges() {
   const pending = S.claims.length + S.helpReqs.length + S.reports.filter(r => r.status === 'new').length;
   const ab = $('#admin-badge'); ab.hidden = !pending; ab.textContent = pending;
   $('#nav-admin').hidden = !S.isAdmin;
+  updateChatBadge();
 }
-function rerenderViews() { updateBadges(); if (S.view === 'news') renderNews(); if (S.view === 'admin') renderAdmin(); }
+function rerenderViews() { updateBadges(); if (S.view === 'news') renderNews(); if (S.view === 'admin') renderAdmin(); if (S.view === 'people') renderPeople(); }
+let dashT; function rerenderData() { clearTimeout(dashT); dashT = setTimeout(() => { if (S.view === 'tree') renderDashboard(); if (S.view === 'people') renderPeople(); refreshPanel(); renderBanner(); }, 150); }
 
 /* ================= onboarding banner ================= */
 function renderBanner() {
@@ -1035,9 +1539,12 @@ function renderBanner() {
     h = S.myClaim ? `<span>Thank you! Your request to be verified as <strong>${esc(S.myClaim.personName)}</strong> is waiting for the admin.</span>`
       : `<span>Welcome, <strong>${esc(S.user.displayName?.split(' ')[0] || 'family member')}</strong>! Please show us who you are: find <strong>your own name</strong> in the tree.</span><button class="btn accent small" data-b="findme">Find myself</button>`;
   }
+  else if (S.myPersonId && S.ownerReady && roleKey && !S.profiles.has(S.myPersonId) && !sessionStorage.getItem('ft-prof-later'))
+    h = `<span><strong>Share your profile</strong>: your skills, work, business and whether you can help. It helps the family find a plumber, a teacher, or someone looking for work.</span><span class="row" style="margin:0"><button class="btn primary small" data-b="profile">Share my profile</button><button class="btn ghost small" data-b="later">Later</button></span>`;
   b.innerHTML = h; b.hidden = !h; setTopVar();
 }
-$('#onboard-banner').addEventListener('click', e => { const t = e.target.closest('[data-b]'); if (!t) return; t.dataset.b === 'signin' ? signIn() : findMyself(); });
+$('#onboard-banner').addEventListener('click', e => { const t = e.target.closest('[data-b]'); if (!t) return;
+  ({ signin: signIn, findme: findMyself, profile: () => editProfile(S.myPersonId), later: () => { sessionStorage.setItem('ft-prof-later', '1'); renderBanner(); } })[t.dataset.b]?.(); });
 
 /* ================= auth & live feeds ================= */
 const provider = new GoogleAuthProvider();
@@ -1055,7 +1562,7 @@ const unsubs = [], roleUnsubs = [];
 const stop = arr => { arr.forEach(u => u()); arr.length = 0; };
 let roleKey = '', onboardShown = false;
 onAuthStateChanged(auth, async user => {
-  stop(unsubs); stop(roleUnsubs); roleKey = '';
+  stop(unsubs); stop(roleUnsubs); roleKey = ''; stopPresence(); closeChatFeed(); S.chats = new Map(); S.presence = new Map(); S.chatOpen = null;
   Object.assign(S, { user, email: user?.email?.toLowerCase() || null, isAdmin: false, myPersonId: null, helps: [], myClaim: null, ownerReady: false,
     members: [], annParts: {}, myReports: [], myHelpReqs: [], claims: [], helpReqs: [], reports: [] });
   S.ann = new Map(); S.thumbs = new Map(); S.fullPhotos = new Map(); calToken = null;
@@ -1080,10 +1587,17 @@ onAuthStateChanged(auth, async user => {
 function startRoleFeeds() {
   const key = `${S.isAdmin}|${!!S.myPersonId}`;
   if (key === roleKey) return;
-  roleKey = key; stop(roleUnsubs); S.ann = new Map(); S.annParts = {};
-  if (!S.isAdmin && !S.myPersonId) return;
+  roleKey = key; stop(roleUnsubs); S.ann = new Map(); S.annParts = {}; S.profiles = new Map(); S.vols = [];
+  stopPresence(); closeChatFeed(); S.presence = new Map(); S.chats = new Map(); S.chatFirst = true; S.chatOpen = null; updateChatBadge();
+  rerenderData();
+  if (!S.isAdmin && !S.myPersonId) { renderOnline(); return; }
   const err = e => console.warn('feed', e.code || e);
   roleUnsubs.push(onSnapshot(collection(db, 'thumbs'), s => { S.thumbs = new Map(s.docs.map(d => [d.id, d.data().img])); renderBranch(); refreshPanel(); }, err));
+  roleUnsubs.push(onSnapshot(collection(db, 'presence'), s => { S.presence = new Map(s.docs.map(d => [d.id, d.data({ serverTimestamps: 'estimate' })])); renderOnline(); if (S.view === 'chat') { renderChatSide(); const h = $('#chat-main .chat-h small'); if (h && S.chatOpen) { const em = S.chatOpen.split('__').find(x => x !== S.email); h.textContent = lastSeenText(em); h.classList.toggle('is-on', isOnline(em)); } } if (S.view === 'people') renderPeople(); }, err));
+  roleUnsubs.push(onSnapshot(query(collection(db, 'chats'), where('members', 'array-contains', S.email)), onChats, err));
+  startPresence();
+  roleUnsubs.push(onSnapshot(collection(db, 'profiles'), s => { S.profiles = new Map(s.docs.map(d => [d.id, d.data()])); rerenderData(); }, err));
+  roleUnsubs.push(onSnapshot(collection(db, 'volunteers'), s => { S.vols = s.docs.map(d => ({ id: d.id, ...d.data() })); if (S.view === 'news') renderNews(); }, err));
   roleUnsubs.push(onSnapshot(collection(db, 'owners'), s => { S.members = s.docs.map(d => ({ email: d.id, ...d.data() })); rerenderViews(); }, err));
   const annCol = collection(db, 'announcements');
   const mergeAnn = () => { S.ann = new Map(); Object.values(S.annParts).forEach(m => m.forEach((v, k) => S.ann.set(k, v))); rerenderViews(); };
@@ -1120,7 +1634,9 @@ function toggleMenu() {
     ${S.myPersonId ? `<button class="btn" role="menuitem" data-m="me"><svg class="ico" aria-hidden="true"><use href="#i-target"/></svg>Go to my node</button>` : ''}
     ${!S.myPersonId && !S.isAdmin && !S.myClaim ? `<button class="btn" role="menuitem" data-m="findme"><svg class="ico" aria-hidden="true"><use href="#i-me"/></svg>Find myself in the tree</button>` : ''}
     ${S.helps.filter(h => P(h)).map(h => `<button class="btn" role="menuitem" data-m="go" data-id="${h}"><svg class="ico" aria-hidden="true"><use href="#i-help"/></svg>Helping: ${esc(P(h).name)}</button>`).join('')}
-    <button class="btn" role="menuitem" data-m="news"><svg class="ico" aria-hidden="true"><use href="#i-news"/></svg>Announcements</button>
+    <button class="btn" role="menuitem" data-m="news"><svg class="ico" aria-hidden="true"><use href="#i-news"/></svg>Events</button>
+    ${S.isAdmin || S.myPersonId ? `<button class="btn" role="menuitem" data-m="chat"><svg class="ico" aria-hidden="true"><use href="#i-chat"/></svg>Chat</button>` : ''}
+    ${S.myPersonId ? `<button class="btn" role="menuitem" data-m="profile"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg>My profile &amp; skills</button>` : ''}
     ${S.isAdmin ? `<button class="btn" role="menuitem" data-m="admin"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg>Admin desk</button>` : ''}
     <button class="btn" role="menuitem" data-m="out"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg>Sign out</button>`;
   document.body.appendChild(m);
@@ -1128,8 +1644,8 @@ function toggleMenu() {
   chip.setAttribute('aria-expanded', 'true'); m.querySelector('button')?.focus();
   m.onclick = e => {
     const b = e.target.closest('[data-m]'); if (!b) return; m.remove();
-    ({ me: () => reveal(S.myPersonId), go: () => reveal(b.dataset.id), findme: findMyself, news: () => setView('news'), admin: () => setView('admin'),
-       out: () => signOut(auth).then(() => { setView('tree'); toast('Signed out'); }) })[b.dataset.m]?.();
+    ({ me: () => reveal(S.myPersonId), go: () => reveal(b.dataset.id), findme: findMyself, news: () => setView('news'), chat: () => setView('chat'), profile: () => editProfile(S.myPersonId), admin: () => setView('admin'),
+       out: () => setPresence(false).finally(() => signOut(auth)).then(() => { setView('tree'); toast('Signed out'); }) })[b.dataset.m]?.();
   };
 }
 document.addEventListener('click', e => { if (!e.target.closest('.menu')) document.querySelector('.menu')?.remove(); });
@@ -1151,8 +1667,7 @@ onSnapshot(collection(db, 'persons'), snap => {
   const st = root ? [[root, 0]] : [];
   while (st.length) { const [id, g] = st.pop(); S.depth.set(id, g); maxGen = Math.max(maxGen, g); if (childIds(id).length) families++; if (P(id).deceased) memory++; childIds(id).forEach(c => st.push([c, g + 1])); }
   $('#count-top').textContent = `${S.persons.size} members · ${maxGen + 1} generations`;
-  countUp($('#stat-people'), S.persons.size); countUp($('#stat-gens'), maxGen + 1);
-  countUp($('#stat-families'), families); countUp($('#stat-memory'), memory);
+  S.stats = { maxGen, families, memory }; renderDashboard();
   renderLegend(maxGen);
   if (S.firstRender && root) {
     S.firstRender = false;

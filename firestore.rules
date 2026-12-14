@@ -106,5 +106,66 @@ service cloud.firestore {
          && request.resource.data.img is string && request.resource.data.img.size() < 60000;
       allow delete: if canPhoto(pid);
     }
+      // Self-shared profiles (age, work, skills, business, contact). Members only, never public.
+    // Written by the person themself, the parent who manages them, a helper, or the admin.
+    match /profiles/{pid} {
+      allow read: if isAdmin() || isMember();
+      allow create, update: if canPhoto(pid)
+         && request.resource.data.keys().hasOnly(['birthYear','gender','location','phone','whatsapp','email','occupation','profession',
+              'employment','seekingJob','jobInterests','availableToHelp','helpWith','skills','education','businessName','businessType',
+              'businessLocation','businessInfo','about','updatedAt','updatedBy'])
+         && (!('birthYear' in request.resource.data) || request.resource.data.birthYear is int)
+         && (!('skills' in request.resource.data) || (request.resource.data.skills is list && request.resource.data.skills.size() <= 30))
+         && (!('helpWith' in request.resource.data) || (request.resource.data.helpWith is list && request.resource.data.helpWith.size() <= 20))
+         && (!('about' in request.resource.data) || str(request.resource.data.about, 1000))
+         && (!('jobInterests' in request.resource.data) || str(request.resource.data.jobInterests, 500))
+         && (!('businessInfo' in request.resource.data) || str(request.resource.data.businessInfo, 500));
+      allow delete: if canPhoto(pid);
+    }
+
+    // Volunteers for tasks at family events. Members sign themselves up.
+    // ---------- presence (who is online) ----------
+    function inFamily() { return isAdmin() || isMember(); }
+    match /presence/{em} {
+      allow read: if inFamily();
+      allow create, update: if inFamily() && em == email()
+         && request.resource.data.keys().hasOnly(['name','personId','online','lastSeen'])
+         && str(request.resource.data.name, 120) && request.resource.data.online is bool;
+      allow delete: if signedIn() && em == email();
+    }
+
+    // ---------- one-to-one chat ----------
+    function okChat(d) { return d.keys().hasOnly(['members','names','lastText','lastAt','lastFrom','seen'])
+       && (!('lastText' in d) || str(d.lastText, 200)); }
+    match /chats/{cid} {
+      allow read: if signedIn() && request.auth.token.email in resource.data.members;
+      allow create: if inFamily()
+         && request.resource.data.members is list && request.resource.data.members.size() == 2
+         && email() in request.resource.data.members
+         && request.resource.data.members[0] < request.resource.data.members[1]
+         && cid == request.resource.data.members[0] + '__' + request.resource.data.members[1]
+         && okChat(request.resource.data);
+      allow update: if signedIn() && email() in resource.data.members
+         && request.resource.data.members == resource.data.members && okChat(request.resource.data);
+      allow delete: if isAdmin();
+      match /messages/{mid} {
+        allow read: if signedIn() && email() in get(/databases/$(db)/documents/chats/$(cid)).data.members;
+        allow create: if inFamily() && email() in get(/databases/$(db)/documents/chats/$(cid)).data.members
+           && request.resource.data.keys().hasOnly(['from','text','at'])
+           && request.resource.data.from == email()
+           && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000;
+        allow delete: if isAdmin() || (signedIn() && resource.data.from == email());
+      }
+    }
+
+    match /volunteers/{vid} {
+      allow read: if isAdmin() || isMember();
+      allow create: if isMember()
+         && request.resource.data.email == email()
+         && vid == request.resource.data.annId + '__' + request.resource.data.taskId + '__' + email()
+         && request.resource.data.keys().hasOnly(['annId','taskId','email','name','personId','createdAt']);
+      allow delete: if isAdmin() || (signedIn() && resource.data.email == email())
+         || (signedIn() && get(/databases/$(db)/documents/announcements/$(resource.data.annId)).data.createdByEmail == email());
+    }
   }
 }
