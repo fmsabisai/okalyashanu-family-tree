@@ -2,49 +2,109 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{db}/documents {
 
-    function signedIn() { return request.auth != null && request.auth.token.email != null; }
+    // ---------- identity ----------
+    function signedIn() { return request.auth != null && request.auth.token.email != null
+                                 && request.auth.token.email_verified == true; }
     function email() { return request.auth.token.email.lower(); }
+    // The only admin is whoever has a doc in /admins (write-locked: managed from the console only).
     function isAdmin() { return signedIn() && exists(/databases/$(db)/documents/admins/$(email())); }
     function hasLink() { return signedIn() && exists(/databases/$(db)/documents/owners/$(email())); }
-    // true when the signed-in user is linked to person `id`
-    function ownsId(id) { return hasLink() && get(/databases/$(db)/documents/owners/$(email())).data.personId == id; }
-    function validName(d) { return d.name is string && d.name.size() > 0 && d.name.size() <= 80; }
-    function validNote(d) { return !('note' in d) || (d.note is string && d.note.size() <= 300); }
+    function link() { return get(/databases/$(db)/documents/owners/$(email())).data; }
+    function isMember() { return hasLink(); }                       // verified family member
+    // A member manages their own node, plus any node the admin approved them to help.
+    function manages(id) { return hasLink() && (link().personId == id
+                                 || (('helps' in link()) && id in link().helps)); }
+    function str(v, max) { return v is string && v.size() <= max; }
+    function validPerson(d) { return str(d.name, 80) && d.name.size() > 0 && (!('note' in d) || str(d.note, 500)); }
 
-    // Family members: anyone can view; linked users manage their own node + its children.
+    // ---------- family members ----------
     match /persons/{pid} {
       allow read: if true;
+      // Members add children only under a node they manage.
       allow create: if isAdmin() || (
-            ownsId(request.resource.data.parentId)
+            manages(request.resource.data.parentId)
          && request.resource.data.keys().hasOnly(['name','note','parentId','order','createdAt','createdBy','updatedAt','updatedBy'])
-         && validName(request.resource.data) && validNote(request.resource.data));
+         && validPerson(request.resource.data));
+      // Members edit only the children of a node they manage (name + note). Deceased details: admin only.
       allow update: if isAdmin() || (
-            (ownsId(pid) || ownsId(resource.data.parentId))
+            manages(resource.data.parentId)
          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','note','updatedAt','updatedBy'])
-         && validName(request.resource.data) && validNote(request.resource.data));
+         && validPerson(request.resource.data));
       allow delete: if isAdmin();
     }
 
-    // Admin list (doc id = lower-case email). Managed from the console/CLI only.
     match /admins/{e} {
       allow read: if signedIn() && e == email();
       allow write: if false;
     }
 
-    // Google account -> person link (doc id = lower-case email). Only admins assign.
+    // Google account -> person link (+ approved "helps"). Verified members can read the directory
+    // (needed to invite family to events). Only the admin assigns.
     match /owners/{e} {
-      allow read: if signedIn() && (e == email() || isAdmin());
+      allow read: if signedIn() && (e == email() || isAdmin() || isMember());
       allow write: if isAdmin();
     }
 
-    // "This is me" requests waiting for admin approval.
+    // "This is me" requests.
     match /claims/{e} {
       allow read: if signedIn() && (e == email() || isAdmin());
       allow create, update: if signedIn() && e == email()
          && request.resource.data.keys().hasOnly(['personId','personName','displayName','message','createdAt'])
          && request.resource.data.personId is string
-         && (!('message' in request.resource.data) || request.resource.data.message.size() <= 300);
+         && (!('message' in request.resource.data) || str(request.resource.data.message, 500));
       allow delete: if signedIn() && (e == email() || isAdmin());
+    }
+
+    // Requests by a verified member to help another person's branch.
+    match /helpRequests/{rid} {
+      allow read: if isAdmin() || (signedIn() && resource.data.helperEmail == email());
+      allow create: if isMember()
+         && request.resource.data.helperEmail == email()
+         && rid == email() + '__' + request.resource.data.personId
+         && request.resource.data.keys().hasOnly(['helperEmail','helperName','helperPersonId','personId','personName','reason','createdAt'])
+         && str(request.resource.data.reason, 500);
+      allow delete: if isAdmin() || (signedIn() && resource.data.helperEmail == email());
+    }
+
+    // Family announcements (weddings, baptisms, confirmations, ...).
+    match /announcements/{aid} {
+      allow read: if isAdmin() || (isMember() && (
+            resource.data.audienceAll == true
+         || email() in resource.data.audienceEmails
+         || resource.data.createdByEmail == email()));
+      allow create: if (isMember() || isAdmin())
+         && request.resource.data.createdByEmail == email()
+         && str(request.resource.data.title, 140) && request.resource.data.title.size() > 0
+         && str(request.resource.data.details, 3000)
+         && request.resource.data.audienceAll is bool
+         && request.resource.data.audienceEmails is list;
+      allow update: if isAdmin() || (signedIn() && resource.data.createdByEmail == email()
+         && request.resource.data.createdByEmail == resource.data.createdByEmail);
+      allow delete: if isAdmin() || (signedIn() && resource.data.createdByEmail == email());
+    }
+
+    // News / updates shared with the admin (new births, marriages, deaths, corrections...).
+    match /reports/{rid} {
+      allow read: if isAdmin() || (signedIn() && resource.data.createdByEmail == email());
+      allow create: if signedIn()
+         && request.resource.data.createdByEmail == email()
+         && request.resource.data.status == 'new'
+         && str(request.resource.data.message, 3000) && request.resource.data.message.size() > 0
+         && request.resource.data.keys().hasOnly(['type','personId','personName','message','createdByEmail','createdByName','status','createdAt']);
+      allow update, delete: if isAdmin();
+    }
+
+    // Small avatar thumbnails (full photos live privately in the admin's Google Drive).
+    // Visible to verified members only; set by admin, the person themself, or the parent who manages them.
+    function canPhoto(pid) { return isAdmin() || manages(pid)
+        || (exists(/databases/$(db)/documents/persons/$(pid))
+            && manages(get(/databases/$(db)/documents/persons/$(pid)).data.parentId)); }
+    match /thumbs/{pid} {
+      allow read: if isAdmin() || isMember();
+      allow create, update: if canPhoto(pid)
+         && request.resource.data.keys().hasOnly(['img','updatedAt','updatedBy'])
+         && request.resource.data.img is string && request.resource.data.img.size() < 60000;
+      allow delete: if canPhoto(pid);
     }
   }
 }

@@ -7,3 +7,7 @@ export const firebaseConfig = {
   messagingSenderId: "379668037002",
   appId: "1:379668037002:web:9173774ee8e365e00b9c73"
 };
+
+// Google Apps Script web app that stores photos privately in the admin's Google Drive.
+// Set after deploying apps-script/Code.gs (Deploy > New deployment > Web app).
+export const PHOTO_API = "";
