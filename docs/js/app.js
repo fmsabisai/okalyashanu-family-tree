@@ -24,7 +24,7 @@ const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Windhoek'
 
 const S = {
   persons: new Map(), kids: new Map(), depth: new Map(), rootId: null,
-  cur: null, sel: null, tab: 'grid', firstRender: true, view: 'tree',
+  expanded: new Set(), selected: null, pos: new Map(), tab: 'tree', firstRender: true, view: 'tree',
   user: null, email: null, isAdmin: false, myPersonId: null, helps: [], myClaim: null, ownerReady: false,
   thumbs: new Map(), fullPhotos: new Map(),
   members: [], annParts: {}, ann: new Map(), myReports: [], myHelpReqs: [],
@@ -97,7 +97,7 @@ function applySettings(rerender = true) {
   $('#contrast').setAttribute('aria-pressed', String(!!S.settings.hc));
   document.querySelector('meta[name=theme-color]').content = S.settings.hc ? '#000000' : '#6a7fe6';
   setTopVar();
-  if (rerender) renderBranch();
+  if (rerender && S.rootId) rebuildTree();
 }
 function bumpScale(d) {
   const i = SCALES.indexOf(+S.settings.scale);
@@ -108,130 +108,319 @@ $('#text-inc').onclick = () => bumpScale(1);
 $('#text-dec').onclick = () => bumpScale(-1);
 $('#contrast').onclick = () => { S.settings.hc = !S.settings.hc; saveSettings(); applySettings(); toast(S.settings.hc ? 'High contrast on' : 'High contrast off'); };
 
-/* ================= branches (tiles + outline) ================= */
-const PAL = [['#6a4fd6', '#4466d8'], ['#a8276a', '#c4407f'], ['#3d6a88', '#4d7a96'], ['#1a6fbf', '#2a6fc0']];
-const ORB = ['#fbd3f2,#7d9cff,#3a5bd9,#c5b8ff', '#ffd1c1,#d9478f,#7a1446,#ffb3d1', '#d7eef5,#5c7f94,#2e4757,#a6c5d4', '#e8fbff,#3aa7d9,#9ee3f0,#1f78b4'];
-const LEAF = '<svg viewBox="0 0 24 24" fill="#fff"><path d="M17 3C9 3 4 8 4 15c0 2 .5 4 1.5 5.5C7 14 11 11 15 10c-3 2-6 5-7.5 10C17 19 21 13 17 3z"/></svg>';
-const sibIdx = id => { const p = P(id)?.parentId; return p ? Math.max(0, childIds(p).indexOf(id)) : 0; };
-const orbBg = i => { const c = ORB[i % 4].split(','); return `radial-gradient(circle at 30% 25%,${c[0]} 0 12%,transparent 40%),conic-gradient(from ${i * 47}deg,${c[1]},${c[2]},${c[3]},${c[1]})`; };
-const genOf = id => (S.depth.get(id) || 0) + 1;
-function metaOf(id) {
-  const p = P(id), k = childIds(id).length, d = descendantsCount(id);
-  if (p.deceased) return `In loving memory${p.deathDate ? ' · † ' + fmtDate(p.deathDate) : ''} · Generation ${genOf(id)}`;
-  return `Generation ${genOf(id)} · ${k ? plural(k, 'child') : 'no children'}${d > k ? ' · ' + d + ' descendants' : ''}`;
-}
-function faceHTML(id) { const t = canSeePhotos() ? thumbOf(id) : null; return t ? `<img src="${t}" alt="">` : esc(initials(P(id).name)); }
-let tileIds = [], outlineIds = [];
-const searchQ = () => { const q = $('#q').value.trim().toLowerCase(); return q.length >= 2 ? q : ''; };
+/* ================= pearl millet tree (D3, pan + zoom) ================= */
+const svg = d3.select('#tree');
+svg.append('defs').html(`
+  <linearGradient id="mHead" x1="0" x2="1"><stop offset="0" stop-color="#a86b08"/><stop offset=".28" stop-color="#e3a92a"/><stop offset=".55" stop-color="#ffe08a"/><stop offset=".8" stop-color="#e0a521"/><stop offset="1" stop-color="#9a6206"/></linearGradient>
+  <linearGradient id="mHeadMem" x1="0" x2="1"><stop offset="0" stop-color="#4d5157"/><stop offset=".5" stop-color="#c3c6cc"/><stop offset="1" stop-color="#555960"/></linearGradient>
+  <pattern id="mGrain" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(32)"><circle cx="2" cy="2" r="2" fill="#fff6cf" opacity=".6"/><circle cx="5.5" cy="5.5" r="1.8" fill="#6b4000" opacity=".3"/></pattern>
+  <radialGradient id="mGlow"><stop offset="0" stop-color="#ffd76a" stop-opacity=".9"/><stop offset=".6" stop-color="#ffd76a" stop-opacity=".35"/><stop offset="1" stop-color="#ffd76a" stop-opacity="0"/></radialGradient>
+  <radialGradient id="mSoil" cy=".2" r=".8"><stop offset="0" stop-color="#9a6a35"/><stop offset="1" stop-color="#5a3816"/></radialGradient>
+  <linearGradient id="mLeaf" x1="0" x2="1"><stop offset="0" stop-color="#3c7a1e"/><stop offset="1" stop-color="#8cc44a"/></linearGradient>
+  <clipPath id="avClip" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".5"/></clipPath>`);
+const gRoot = svg.append('g');
+const gSoil = gRoot.append('g').attr('class', 'soil');
+const gLinks = gRoot.append('g');
+const gLeaves = gRoot.append('g');
+const gNodes = gRoot.append('g');
+const gFx = gRoot.append('g');
+const zoom = d3.zoom().scaleExtent([0.12, 2.5]).on('zoom', e => gRoot.attr('transform', e.transform));
+svg.call(zoom).on('dblclick.zoom', null);
 
-function renderBranch() {
+function dims() {
+  const s = +S.settings.scale;
+  const HW = 28 * s, HH = 80 * s, ST = 22 * s, LW = 184 * s, LH = 60 * s, LY = 12 * s;
+  return { s, HW, HH, ST, LW, LH, LY, gapX: LW + 26 * s, gapY: HH + ST + LH + LY + 74 * s };
+}
+function splitName(name, max) {
+  if (name.length <= max) return [name];
+  let a = '';
+  for (const w of name.split(' ')) { if ((a + ' ' + w).trim().length > max) break; a = (a + ' ' + w).trim(); }
+  if (!a) a = name.slice(0, max);
+  let b = name.slice(a.length).trim(); if (b.length > max) b = b.slice(0, max - 1) + '…';
+  return [a, b];
+}
+// stems run from the top of the parent's millet head up to the base of the child's stalk
+const headTop = p => { const { ST, HH, s } = dims(); return { x: p.x, y: p.y - ST - HH - 6 * s }; };
+function stemPts(a, b) { const t = headTop(a), m = (t.y + b.y) / 2; return [t, { x: t.x, y: m }, { x: b.x, y: m }, b]; }
+const stemPath = (a, b) => { const [p0, p1, p2, p3] = stemPts(a, b); return `M${p0.x},${p0.y}C${p1.x},${p1.y} ${p2.x},${p2.y} ${p3.x},${p3.y}`; };
+function bez(P, t) {
+  const u = 1 - t, f = (k) => u * u * u * P[0][k] + 3 * u * u * t * P[1][k] + 3 * u * t * t * P[2][k] + t * t * t * P[3][k];
+  const g = (k) => 3 * u * u * (P[1][k] - P[0][k]) + 6 * u * t * (P[2][k] - P[1][k]) + 3 * t * t * (P[3][k] - P[2][k]);
+  return { x: f('x'), y: f('y'), a: Math.atan2(g('y'), g('x')) * 180 / Math.PI };
+}
+function leafTransform(a, b, side) {
+  const { s } = dims(), q = bez(stemPts(a, b), 0.3);
+  return `translate(${q.x},${q.y}) rotate(${q.a + (side ? 58 : -58)}) scale(${s * 1.35}${side ? '' : ',' + s * -1.35})`;
+}
+const LEAF_D = 'M0,0 C10,-9 30,-13 52,-7 C34,-3 14,5 0,0Z';
+const scrPos = d => ({ x: d.x, y: -d.y });
+
+function update(sourceId, animate = true) {
   if (!S.rootId) return;
-  if (!S.persons.has(S.cur)) S.cur = S.rootId;
-  if (!S.persons.has(S.sel)) S.sel = S.cur;
-  const cur = S.cur, p = P(cur), kids = childIds(cur), dead = !!p.deceased;
-  const av = $('#av'); av.className = 'av' + (dead ? ' mem' : '');
-  av.style.background = dead ? 'var(--memorial)' : orbBg(sibIdx(cur));
-  av.innerHTML = faceHTML(cur) + (kids.length ? `<b>${kids.length}</b>` : '');
-  $('#who').textContent = (dead ? '† ' : '') + (cur === S.rootId ? `The ${p.name} family` : p.name);
-  $('#meta').textContent = metaOf(cur);
-  let ha = btn('info', 'ghost small', 'i-info', 'Details');
-  if (canAddChild(cur)) ha += btn('add', 'primary small', 'i-add', 'Add child');
-  if (S.myPersonId === cur) ha += '<span class="badge" style="align-self:center">This is you</span>';
-  $('#hero-actions').innerHTML = ha;
-  $('#crumbs').innerHTML = [...ancestors(cur), cur].map(id => `<button data-go="${id}"${id === cur ? ' aria-current="location"' : ''}>${isDead(id) ? '† ' : ''}${esc(P(id).name)}</button>`).join('');
+  const { s, HW, HH, ST, LW, LH, LY, gapX, gapY } = dims();
+  const dur = animate && !reduceMotion ? 600 : 0;
+  const root = d3.hierarchy(S.rootId, id => (S.expanded.has(id) ? childIds(id) : null));
+  d3.tree().nodeSize([gapX, gapY]).separation((a, b) => (a.parent === b.parent ? 1 : 1.2))(root);
+  const nodes = root.descendants(), links = root.links();
+  const newPos = new Map(nodes.map(d => [d.data, scrPos(d)]));
+  const src = sourceId && (newPos.get(sourceId) || S.pos.get(sourceId));
+  const srcOld = sourceId && (S.pos.get(sourceId) || newPos.get(sourceId));
+  const hiSet = new Set(S.selected ? [...ancestors(S.selected), S.selected] : []);
+  const from = d => S.pos.get(d.source.data) || srcOld || scrPos(d.source);
+
+  // soil & roots under the family root
+  gSoil.selectAll('*').remove();
+  gSoil.attr('transform', `translate(0,${LY + LH + 26 * s})`).html(`
+    <path class="root-line" d="M0,0 C-20,30 -70,40 -110,80 M0,0 C10,40 -10,70 0,120 M0,0 C25,30 70,45 120,70 M-40,30 C-60,50 -55,75 -75,95 M45,32 C60,55 80,60 95,95" transform="scale(${s})"/>
+    <ellipse class="mound" cx="0" cy="0" rx="${300 * s}" ry="${30 * s}" fill="url(#mSoil)"/>
+    <ellipse cx="0" cy="${-6 * s}" rx="${200 * s}" ry="${10 * s}" fill="#b8844b" opacity=".5"/>`);
+
+  // stems
+  const link = gLinks.selectAll('path.stem').data(links, d => d.target.data);
+  const linkEnter = link.enter().append('path').attr('class', 'stem').attr('d', d => { const o = from(d); return stemPath(o, o); });
+  link.merge(linkEnter)
+    .classed('hi', d => hiSet.has(d.target.data)).classed('mem', d => isDead(d.target.data))
+    .attr('stroke-width', d => Math.max(3, 9 - d.target.depth) * s)
+    .transition().duration(dur).ease(d3.easeCubicOut).attr('d', d => stemPath(scrPos(d.source), scrPos(d.target)));
+  link.exit().transition().duration(dur * .8).ease(d3.easeCubicIn).attr('d', () => { const o = src || { x: 0, y: 0 }; return stemPath(o, o); }).remove();
+
+  // leaves on the stems
+  const leaf = gLeaves.selectAll('path.leaf').data(links, d => d.target.data);
+  const leafEnter = leaf.enter().append('path').attr('class', 'leaf').attr('d', LEAF_D)
+    .attr('transform', d => { const o = from(d); return `translate(${o.x},${o.y - ST - HH}) scale(0)`; });
+  leaf.merge(leafEnter).classed('mem', d => isDead(d.target.data))
+    .transition().delay(dur * .35).duration(dur).ease(d3.easeBackOut.overshoot(1.4))
+    .attr('transform', d => leafTransform(scrPos(d.source), scrPos(d.target), childIds(d.source.data).indexOf(d.target.data) % 2));
+  leaf.exit().transition().duration(dur * .5).attr('transform', () => { const o = src || { x: 0, y: 0 }; return `translate(${o.x},${o.y - ST - HH}) scale(0)`; }).remove();
+
+  // millet heads
+  const node = gNodes.selectAll('g.node').data(nodes, d => d.data);
+  const enter = node.enter().append('g').attr('class', 'node grow').attr('tabindex', 0).attr('role', 'button')
+    .attr('transform', d => { const o = (d.parent && S.pos.get(d.parent.data)) || srcOld || scrPos(d); return `translate(${o.x},${o.y}) scale(.3)`; })
+    .attr('opacity', 0)
+    .on('click', (e, d) => onNodeActivate(d.data, e))
+    .on('keydown', (e, d) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNodeActivate(d.data, e); } });
+  enter.append('ellipse').attr('class', 'glow').attr('fill', 'url(#mGlow)');
+  enter.append('path').attr('class', 'stalk');
+  const head = enter.append('g').attr('class', 'head');
+  head.append('path').attr('class', 'awns');
+  head.append('rect').attr('class', 'head-body');
+  head.append('rect').attr('class', 'head-grain').attr('fill', 'url(#mGrain)');
+  head.append('rect').attr('class', 'head-shine');
+  const badge = enter.append('g').attr('class', 'kids-badge'); badge.append('circle'); badge.append('text');
+  const lab = enter.append('g').attr('class', 'label');
+  lab.append('rect').attr('class', 'card');
+  lab.append('circle').attr('class', 'av-bg');
+  lab.append('text').attr('class', 'ini');
+  lab.append('image').attr('class', 'photo').attr('clip-path', 'url(#avClip)').attr('preserveAspectRatio', 'xMidYMid slice');
+  lab.append('text').attr('class', 'name');
+  lab.append('text').attr('class', 'sub');
+  for (const [cls, txt] of [['tag-mem', '† IN MEMORY'], ['tag-me', 'YOU'], ['tag-help', 'HELPING']]) {
+    const t = lab.append('g').attr('class', `tag ${cls}`); t.append('rect'); t.append('text').text(txt);
+  }
+  enter.append('title');
+
+  const all = node.merge(enter);
+  all.each(function (d) {
+    const id = d.data, p = P(id), g = d3.select(this);
+    const gen = S.depth.get(id) || 0, dead = !!p.deceased, kids = childIds(id).length, open = S.expanded.has(id) && kids > 0;
+    const me = S.myPersonId === id, helping = S.helps.includes(id);
+    const thumb = canSeePhotos() ? thumbOf(id) : null;
+    const lines = splitName((dead ? '† ' : '') + p.name, 17);
+    const hw = HW * (kids ? 1 : .86), hh = HH * (kids ? 1 : .8);
+    g.attr('style', `--c:${genColor(gen)}`)
+      .classed('open', open).classed('leafy', !kids).classed('selected', S.selected === id).classed('me', me).classed('helping', helping).classed('deceased', dead).classed('hi', hiSet.has(id))
+      .attr('aria-label', `${p.name}.${dead ? ' Deceased, in loving memory' + (p.deathDate ? ', passed away ' + fmtDate(p.deathDate) : '') + '.' : ''} Generation ${gen + 1}. ${kids ? plural(kids, 'child') + (open ? ', shown' : ', hidden') : 'No children recorded'}.${me ? ' This is you.' : ''}${helping ? ' You are helping this person.' : ''}`)
+      .attr('aria-expanded', kids ? String(open) : null);
+    g.select('.glow').attr('cx', 0).attr('cy', -ST - hh / 2).attr('rx', hw * 2.4).attr('ry', hh * .95);
+    g.select('.stalk').attr('d', `M0,${LY}L0,${-ST}`).attr('stroke-width', 5 * s);
+    g.select('.head-body').attr('x', -hw / 2).attr('y', -ST - hh).attr('width', hw).attr('height', hh).attr('rx', hw / 2);
+    g.select('.head-grain').attr('x', -hw / 2).attr('y', -ST - hh).attr('width', hw).attr('height', hh).attr('rx', hw / 2);
+    g.select('.head-shine').attr('x', -hw * .22).attr('y', -ST - hh + hh * .12).attr('width', hw * .16).attr('height', hh * .6).attr('rx', hw * .08);
+    let awns = '';
+    for (let i = 0; i < 9; i++) { const yy = -ST - hh + hh * (.1 + i * .1), dx = hw / 2; awns += `M${-dx},${yy}l${-5 * s},${-3 * s}M${dx},${yy}l${5 * s},${-3 * s}`; }
+    awns += `M0,${-ST - hh}l0,${-6 * s}M${-hw * .25},${-ST - hh + 2 * s}l${-3 * s},${-6 * s}M${hw * .25},${-ST - hh + 2 * s}l${3 * s},${-6 * s}`;
+    g.select('.awns').attr('d', awns).attr('stroke-width', 1.4 * s);
+    const b = g.select('.kids-badge').style('display', kids ? null : 'none').attr('transform', `translate(${hw / 2 + 8 * s},${-ST - hh + 10 * s})`);
+    b.select('circle').attr('r', 13 * s);
+    b.select('text').attr('font-size', (kids > 99 ? 10 : 12.5) * s).text(open ? '−' : kids);
+    // name card tied to the stalk
+    const L = g.select('.label').attr('transform', `translate(0,${LY})`);
+    L.select('.card').attr('x', -LW / 2).attr('y', 0).attr('width', LW).attr('height', LH).attr('rx', LH / 2);
+    const ar = LH / 2 - 7 * s, ax = -LW / 2 + LH / 2 + 1 * s, ay = LH / 2;
+    L.select('.av-bg').attr('cx', ax).attr('cy', ay).attr('r', ar);
+    L.select('.ini').attr('x', ax).attr('y', ay).attr('font-size', 13 * s).text(initials(p.name)).style('display', thumb ? 'none' : null);
+    L.select('.photo').attr('x', ax - ar).attr('y', ay - ar).attr('width', 2 * ar).attr('height', 2 * ar).attr('href', thumb || null).style('display', thumb ? null : 'none');
+    const tx = ax + ar + 8 * s, nameT = L.select('.name').attr('font-size', 13.5 * s);
+    nameT.selectAll('tspan').remove();
+    const y0 = lines.length > 1 ? 17 * s : 23 * s;
+    lines.forEach((ln, i) => nameT.append('tspan').attr('x', tx).attr('y', y0 + i * 15 * s).attr('dominant-baseline', 'central').text(ln));
+    L.select('.sub').attr('x', tx).attr('y', (lines.length > 1 ? 47 : 41) * s).attr('dominant-baseline', 'central').attr('font-size', 11 * s)
+      .text(dead ? `In memory${p.deathDate ? ' · † ' + year(p.deathDate) : ''}` : `Gen ${gen + 1}${kids ? ' · ' + plural(kids, 'child') : ''}`);
+    let cx = LW / 2 - 10 * s;
+    for (const [cls, on, w] of [['tag-mem', dead, 96], ['tag-me', me, 44], ['tag-help', helping, 74]]) {
+      const t = g.select('.' + cls).style('display', on ? null : 'none'); if (!on) continue;
+      const ww = w * s; cx -= ww / 2;
+      t.attr('transform', `translate(${cx},0)`);
+      t.select('rect').attr('x', -ww / 2).attr('y', -10 * s).attr('width', ww).attr('height', 20 * s).attr('rx', 10 * s);
+      t.select('text').attr('font-size', 10 * s);
+      cx -= ww / 2 + 5 * s;
+    }
+    g.select('title').text(`${dead ? '† ' : ''}${p.name} — ${kids ? (open ? 'click to fold the branch' : 'click to grow the branch') : 'no children recorded'}`);
+  });
+
+  all.transition().duration(dur).ease(d3.easeBackOut.overshoot(.9)).attr('transform', d => { const q = scrPos(d); return `translate(${q.x},${q.y}) scale(1)`; }).attr('opacity', 1);
+  if (dur) enter.transition().delay((d, i) => Math.min(i * 30, 360)).duration(dur).ease(d3.easeBackOut.overshoot(1.1))
+    .attr('transform', d => { const q = scrPos(d); return `translate(${q.x},${q.y}) scale(1)`; }).attr('opacity', 1);
+  setTimeout(() => enter.classed('grow', false), dur + 900);
+  node.exit().transition().duration(dur * .8).ease(d3.easeCubicIn)
+    .attr('transform', () => { const o = src || { x: 0, y: 0 }; return `translate(${o.x},${o.y}) scale(.2)`; }).attr('opacity', 0).remove();
+  gNodes.selectAll('g.node').sort((a, b) => (b.depth - a.depth) || (a.x - b.x));
+  S.pos = newPos;
+  renderCrumbs();
+}
+function rebuildTree() { gNodes.selectAll('*').remove(); gLinks.selectAll('*').remove(); gLeaves.selectAll('*').remove(); S.pos.clear(); update(null, false); }
+
+function burst(id) {
+  if (reduceMotion) return;
+  const p = S.pos.get(id); if (!p) return;
+  const { s, ST, HH } = dims(), dead = isDead(id);
+  const cx = p.x, cy = p.y - ST - HH / 2;
+  gFx.append('ellipse').attr('class', 'ripple').attr('cx', cx).attr('cy', cy).attr('rx', 20 * s).attr('ry', 50 * s).attr('opacity', .9)
+    .transition().duration(750).ease(d3.easeCubicOut).attr('rx', 80 * s).attr('ry', 130 * s).attr('opacity', 0).remove();
+  const colors = dead ? ['#ffffff', '#c3c6cc', '#8d9199'] : ['#ffe08a', '#e3a92a', '#fff6cf', '#8cc44a'];
+  for (let i = 0; i < 18; i++) {
+    const a = (Math.PI * 2 * i) / 18 + Math.random() * .3, d = (60 + Math.random() * 60) * s;
+    gFx.append('ellipse').attr('class', 'spark').attr('cx', cx).attr('cy', cy).attr('rx', (2.5 + Math.random() * 2) * s).attr('ry', (3.5 + Math.random() * 2) * s)
+      .attr('fill', colors[i % colors.length])
+      .transition().duration(700 + Math.random() * 300).ease(d3.easeCubicOut)
+      .attr('cx', cx + Math.cos(a) * d).attr('cy', cy + Math.sin(a) * d + 20 * s).attr('rx', 0).attr('ry', 0).remove();
+  }
+}
+function visibleBox() {
+  const box = svg.node().getBoundingClientRect(), pn = $('#panel');
+  let right = box.right;
+  if (!pn.hidden && innerWidth > 760) right = Math.min(right, pn.getBoundingClientRect().left - 8);
+  const bottom = (!pn.hidden && innerWidth <= 760) ? Math.min(box.bottom, pn.getBoundingClientRect().top) : box.bottom;
+  return { box, w: Math.max(120, right - box.left), h: Math.max(160, bottom - box.top) };
+}
+function focusOn(id, { k, dur = 750, fy = .55 } = {}) {
+  const p = S.pos.get(id); if (!p) return;
+  const { box, w, h } = visibleBox(); if (!box.width) return;
+  const { ST, HH } = dims();
+  const cur = d3.zoomTransform(svg.node());
+  const scale = k ?? Math.max(cur.k, box.width < 700 ? .6 : .8);
+  const tx = w / 2 - p.x * scale, ty = h * fy - (p.y - ST - HH / 2) * scale;
+  svg.transition().duration(reduceMotion ? 0 : dur).ease(d3.easeCubicInOut).call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(scale));
+}
+function fitAll(maxK = 1.1) {
+  const b = gRoot.node().getBBox(); if (!b.width) return;
+  const { w, h } = visibleBox();
+  const k = Math.min(maxK, .92 / Math.max(b.width / w, b.height / h));
+  svg.transition().duration(reduceMotion ? 0 : 750).call(zoom.transform, d3.zoomIdentity.translate(w / 2 - (b.x + b.width / 2) * k, h / 2 - (b.y + b.height / 2) * k).scale(k));
+}
+$('#zoom-in').onclick = () => svg.transition().duration(300).call(zoom.scaleBy, 1.3);
+$('#zoom-out').onclick = () => svg.transition().duration(300).call(zoom.scaleBy, 1 / 1.3);
+$('#zoom-fit').onclick = () => fitAll();
+function collapseAll() { S.expanded = new Set([S.rootId]); S.selected = null; update(S.rootId); setTimeout(() => fitAll(1), 60); }
+$('#collapse-all').onclick = collapseAll;
+$('#home').onclick = () => { if (S.view !== 'tree') setView('tree'); collapseAll(); };
+
+function onNodeActivate(id, ev) {
+  const wasSelected = S.selected === id;
+  if (childIds(id).length) { if (S.expanded.has(id) && wasSelected) collapse(id); else S.expanded.add(id); }
+  S.selected = id; update(id); burst(id); openPanel(id);
+  setTimeout(() => focusOn(id), 60);
+  if (ev?.type === 'keydown') setTimeout(() => gNodes.selectAll('g.node').filter(d => d.data === id).node()?.focus(), 650);
+}
+function collapse(id) { const st = [id]; while (st.length) { const c = st.pop(); S.expanded.delete(c); st.push(...childIds(c)); } }
+function openBranch(id) {
+  if (!S.persons.has(id)) return;
+  ancestors(id).forEach(a => S.expanded.add(a)); S.expanded.add(id);
+  S.selected = id;
+  if (S.view !== 'tree') setView('tree');
+  if (S.tab !== 'tree') { S.tab = 'tree'; setTabs(); }
+  update(id); setTimeout(() => { focusOn(id); burst(id); }, 80);
+}
+function reveal(id) { openBranch(id); openPanel(id); }
+function renderBranch() { if (!S.rootId) return; update(null, false); if (S.tab === 'list') renderOutline(); }
+
+/* ----- lineage crumbs ----- */
+function renderCrumbs() {
+  const id = S.selected && S.persons.has(S.selected) ? S.selected : S.rootId; if (!id) return;
+  $('#crumbs').innerHTML = [...ancestors(id), id].map(x => `<button data-go="${x}"${x === id ? ' aria-current="location"' : ''}>${isDead(x) ? '† ' : ''}${esc(P(x).name)}</button>`).join('');
   const cr = $('#crumbs'); cr.scrollLeft = cr.scrollWidth;
-  const q = searchQ();
-  $('#grid').hidden = S.tab !== 'grid'; $('#list').hidden = S.tab !== 'list';
-  if (S.tab === 'grid') {
-    let items = kids;
-    if (q) items = [...S.persons.values()].filter(x => x.name.toLowerCase().includes(q))
-      .sort((a, b) => a.name.toLowerCase().indexOf(q) - b.name.toLowerCase().indexOf(q) || a.name.localeCompare(b.name)).map(x => x.id);
-    tileIds = items.slice(0, 60);
-    $('#grid').innerHTML = tileIds.length ? tileIds.map((id, k) => tileHTML(id, k, !!q)).join('')
-      : `<p class="empty">${q ? `No one matches “${esc(q)}”.` : `No children recorded for ${esc(p.name)} yet.`}${!q && canAddChild(cur) ? '<br><br>' + btn('add', 'primary', 'i-add', 'Add a child') : ''}</p>`;
-  } else renderOutline(q);
-  const par = p.parentId && S.persons.has(p.parentId);
-  $('#up').disabled = !par;
-  showSel();
-  if (S.view === 'tree') history.replaceState(null, '', cur === S.rootId ? location.pathname : `#p=${cur}`);
 }
-function tileHTML(id, k, searching) {
-  const p = P(id), i = sibIdx(id), pal = PAL[i % 4], kc = childIds(id).length, dead = !!p.deceased;
-  const me = S.myPersonId === id, helping = S.helps.includes(id);
-  const tag = dead ? '<span class="tag">† IN MEMORY</span>' : me ? '<span class="tag">YOU</span>' : helping ? '<span class="tag">HELPING</span>' : '';
-  const par = P(p.parentId);
-  return `<button class="tile${id === S.sel ? ' on' : ''}${dead ? ' mem' : ''}${me ? ' me' : ''}" data-t="${k}" style="background:linear-gradient(160deg,${pal[0]},${pal[1]});animation-delay:${Math.min(k * 35, 420)}ms"
-    aria-label="${esc(p.name)}. ${dead ? 'Deceased, in loving memory. ' : ''}${kc ? plural(kc, 'child') + ', open their branch' : 'No children, show details'}. Generation ${genOf(id)}.${me ? ' This is you.' : ''}">
-    ${tag}<div class="orb" style="background:${dead ? '#474D57' : orbBg(i)}" aria-hidden="true">${faceHTML(id)}</div>
-    <i class="bd" aria-hidden="true">${kc || LEAF}</i>
-    <h3>${dead ? '† ' : ''}${esc(p.name)}</h3>
-    <span class="k">${dead ? 'In memory' + (p.deathDate ? ' · ' + year(p.deathDate) : '') : kc ? plural(kc, 'child') : 'No children'}</span>
-    <small>${searching && par ? 'Child of ' + esc(par.name) : 'Generation ' + genOf(id)}</small></button>`;
+$('#crumbs').addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) reveal(b.dataset.go); });
+
+/* ----- tabs: tree / outline ----- */
+function setTabs() {
+  $('#tab-tree').setAttribute('aria-pressed', String(S.tab === 'tree')); $('#tab-list').setAttribute('aria-pressed', String(S.tab === 'list'));
+  $('#tree-wrap').hidden = S.tab !== 'tree'; $('#list').hidden = S.tab !== 'list';
 }
-function renderOutline(q) {
+$('#tab-tree').onclick = () => { S.tab = 'tree'; setTabs(); };
+$('#tab-list').onclick = () => { S.tab = 'list'; setTabs(); renderOutline(); };
+
+/* ----- outline ----- */
+let outlineIds = [];
+function renderOutline() {
+  const raw = $('#q').value.trim().toLowerCase(), q = raw.length >= 2 ? raw : '';
   const hit = s => q ? esc(s).replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `<mark>${m}</mark>`) : esc(s);
   const memo = new Map();
   const keep = id => { if (!q) return true; if (memo.has(id)) return memo.get(id); const r = P(id).name.toLowerCase().includes(q) || childIds(id).some(keep); memo.set(id, r); return r; };
   outlineIds = [];
-  const li = (id, open) => {
-    const k = outlineIds.push(id) - 1, all = childIds(id), kids = all.filter(keep), o = open || !!q, dead = isDead(id);
-    return `<li class="${o ? '' : 'c'}"><div>${all.length ? `<button class="tg" data-tg aria-expanded="${o}" aria-label="Show or hide children of ${esc(P(id).name)}">${o ? '−' : '+'}</button>` : '<span class="dotx" aria-hidden="true">•</span>'}<button class="n${dead ? ' mem' : ''}${id === S.sel ? ' on' : ''}" data-n="${k}">${dotHTML(id)}<span>${dead ? '† ' : ''}${hit(P(id).name)}</span></button></div>${kids.length ? '<ul>' + kids.map(c => li(c, false)).join('') + '</ul>' : ''}</li>`;
+  const li = (id, depth) => {
+    const k = outlineIds.push(id) - 1, all = childIds(id), kids = all.filter(keep), o = depth < 1 || !!q, dead = isDead(id);
+    return `<li class="${o ? '' : 'c'}"><div>${all.length ? `<button class="tg" data-tg aria-expanded="${o}" aria-label="Show or hide children of ${esc(P(id).name)}">${o ? '−' : '+'}</button>` : '<span class="dotx" aria-hidden="true">•</span>'}<button class="n${dead ? ' mem' : ''}${id === S.selected ? ' on' : ''}" data-n="${k}">${dotHTML(id)}<span>${dead ? '† ' : ''}${hit(P(id).name)}</span><span class="ct">${dead ? 'In memory' : all.length ? plural(all.length, 'child') : ''}</span></button></div>${kids.length ? '<ul>' + kids.map(c => li(c, depth + 1)).join('') + '</ul>' : ''}</li>`;
   };
-  $('#list').innerHTML = keep(S.cur) ? '<ul>' + li(S.cur, true) + '</ul>' : `<p class="empty">No one matches “${esc(q)}”.</p>`;
+  $('#list').innerHTML = S.rootId && keep(S.rootId) ? '<ul>' + li(S.rootId, 0) + '</ul>' : `<p class="empty">No one matches “${esc(q)}”.</p>`;
 }
-function showSel() {
-  const id = S.sel, p = P(id); if (!p) return;
-  $('#sel-name').textContent = (p.deceased ? '† ' : '') + p.name;
-  $('#sel-meta').textContent = metaOf(id);
-  const t = $('#thumb'); t.className = 'thumb' + (p.deceased ? ' mem' : '');
-  t.style.background = p.deceased ? 'var(--memorial)' : orbBg(sibIdx(id)); t.innerHTML = faceHTML(id);
-  $('#go').disabled = !childIds(id).length || id === S.cur;
-}
-function openBranch(id) {
-  if (!S.persons.has(id)) return;
-  S.cur = id; S.sel = id; $('#q').value = '';
-  if (S.view !== 'tree') setView('tree');
-  renderBranch();
-  $('#main').scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
-}
-function reveal(id) {
-  if (!S.persons.has(id)) return;
-  const par = P(id).parentId;
-  S.cur = childIds(id).length || !par || !S.persons.has(par) ? id : par;
-  S.sel = id; $('#q').value = '';
-  if (S.view !== 'tree') setView('tree');
-  renderBranch(); openPanel(id);
-}
-function setTabs() { $('#tab-grid').setAttribute('aria-pressed', String(S.tab === 'grid')); $('#tab-list').setAttribute('aria-pressed', String(S.tab === 'list')); }
-$('#tab-grid').onclick = () => { S.tab = 'grid'; setTabs(); renderBranch(); };
-$('#tab-list').onclick = () => { S.tab = 'list'; setTabs(); renderBranch(); };
-$('#grid').addEventListener('click', e => {
-  const b = e.target.closest('[data-t]'); if (!b) return;
-  const id = tileIds[+b.dataset.t];
-  if (childIds(id).length) openBranch(id); else { S.sel = id; renderBranch(); openPanel(id); }
-});
 $('#list').addEventListener('click', e => {
   const t = e.target.closest('[data-tg]');
   if (t) { const l = t.closest('li'); l.classList.toggle('c'); const o = !l.classList.contains('c'); t.textContent = o ? '−' : '+'; t.setAttribute('aria-expanded', String(o)); return; }
-  const b = e.target.closest('[data-n]'); if (!b) return;
-  S.sel = outlineIds[+b.dataset.n];
-  $('#list').querySelectorAll('.n.on').forEach(x => x.classList.remove('on')); b.classList.add('on'); showSel();
+  const b = e.target.closest('[data-n]'); if (b) openPanel(outlineIds[+b.dataset.n]);
 });
-$('#list').addEventListener('dblclick', e => { const b = e.target.closest('[data-n]'); if (b) openPanel(outlineIds[+b.dataset.n]); });
-$('#crumbs').addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) openBranch(b.dataset.go); });
-$('#view-tree').addEventListener('click', e => {
-  const a = e.target.closest('[data-act]'); if (!a) return;
-  if (a.dataset.act === 'info') openPanel(S.cur); else if (a.dataset.act === 'add') addChild(S.cur);
+
+/* ----- search ----- */
+const sInput = $('#q'), sList = $('#search-results');
+let sIdx = -1, sItems = [];
+sInput.addEventListener('input', () => {
+  if (S.tab === 'list') { renderOutline(); sList.hidden = true; return; }
+  const q = sInput.value.trim().toLowerCase();
+  if (q.length < 2) { sList.hidden = true; sInput.setAttribute('aria-expanded', 'false'); return; }
+  sItems = [...S.persons.values()].filter(p => p.name.toLowerCase().includes(q))
+    .sort((a, b) => a.name.toLowerCase().indexOf(q) - b.name.toLowerCase().indexOf(q) || a.name.localeCompare(b.name)).slice(0, 15);
+  sIdx = -1;
+  sList.innerHTML = sItems.length ? sItems.map((p, i) => {
+    const par = P(p.parentId), g = S.depth.get(p.id) || 0;
+    return `<li role="option" id="sr-${i}" data-id="${p.id}" aria-selected="false">${dotHTML(p.id)}
+      <span><span class="r-name">${p.deceased ? '† ' : ''}${esc(p.name)}</span><br><span class="r-sub">${p.deceased ? 'In memory · ' : ''}Gen ${g + 1}${par ? ` · child of ${esc(par.name)}` : ''}</span></span></li>`;
+  }).join('') : '<li class="empty" role="option" aria-disabled="true">No matches</li>';
+  sList.hidden = false; sInput.setAttribute('aria-expanded', 'true');
 });
-$('#q').addEventListener('input', renderBranch);
-$('#go').onclick = () => { if (childIds(S.sel).length) { S.tab = 'grid'; setTabs(); openBranch(S.sel); } };
-$('#sel-info').onclick = () => openPanel(S.sel);
-$('#home').onclick = () => openBranch(S.rootId);
-$('#up').onclick = () => { const par = P(S.cur)?.parentId; if (par && S.persons.has(par)) openBranch(par); };
-document.addEventListener('keydown', e => {
-  if (e.key !== 'Backspace' || S.view !== 'tree' || $('#dialog').open || e.target.closest('input,textarea,select,[contenteditable]')) return;
-  const par = P(S.cur)?.parentId; if (par && S.persons.has(par)) { e.preventDefault(); openBranch(par); }
+sInput.addEventListener('keydown', e => {
+  if (sList.hidden) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault(); sIdx = Math.max(0, Math.min(sItems.length - 1, sIdx + (e.key === 'ArrowDown' ? 1 : -1)));
+    sList.querySelectorAll('li').forEach((li, i) => li.setAttribute('aria-selected', String(i === sIdx)));
+    sInput.setAttribute('aria-activedescendant', `sr-${sIdx}`); sList.querySelector(`#sr-${sIdx}`)?.scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter' && sItems.length) { e.preventDefault(); pickSearch(sItems[Math.max(0, sIdx)].id); }
+  else if (e.key === 'Escape') sList.hidden = true;
 });
+sList.addEventListener('click', e => { const li = e.target.closest('li[data-id]'); if (li) pickSearch(li.dataset.id); });
+document.addEventListener('click', e => { if (!e.target.closest('.search')) sList.hidden = true; });
+function pickSearch(id) { sList.hidden = true; sInput.value = ''; sInput.setAttribute('aria-expanded', 'false'); reveal(id); }
+
+/* ----- stats & legend ----- */
+function countUp(el, to) {
+  const from = +el.textContent || 0; if (reduceMotion || from === to) { el.textContent = to; return; }
+  d3.select(el).transition().duration(1200).ease(d3.easeCubicOut).tween('text', () => { const i = d3.interpolateRound(from, to); return t => el.textContent = i(t); });
+}
+function renderLegend(maxGen) {
+  $('#legend').innerHTML = `<span><i class="lg-head"></i>Family branch: tap to grow</span><span><i class="lg-head mem"></i>† In memory</span>` +
+    Array.from({ length: maxGen + 1 }, (_, g) => `<span style="--c:${genColor(g)}"><i class="lg-dot"></i>Gen ${g + 1}</span>`).join('');
+}
 
 /* ================= panel ================= */
 const CANDLE = `<svg class="candle" viewBox="0 0 44 92" aria-hidden="true"><path class="flame" d="M22 3c6 8 7 13 7 16a7 7 0 0 1-14 0c0-3 1-8 7-16z" fill="#FEC017"/><path class="flame" d="M22 11c3 4 3.5 6.5 3.5 8a3.5 3.5 0 0 1-7 0c0-1.5.5-4 3.5-8z" fill="#fff" opacity=".85"/><rect x="20.5" y="26" width="3" height="7" fill="#1D1D1F"/><rect x="10" y="33" width="24" height="56" rx="4" fill="#FFFFFF" stroke="#1D1D1F" stroke-width="2.5"/></svg>`;
@@ -289,7 +478,7 @@ function openPanel(id) {
   if (canEdit(id)) h += btn('edit', 'ghost', 'i-edit', S.isAdmin ? 'Edit details' : 'Edit name');
   if (canPhoto(id)) h += btn('photo', 'ghost', 'i-camera', thumbOf(id) ? 'Change photo' : 'Add photo');
   if (canPhoto(id) && thumbOf(id)) h += btn('rmphoto', 'ghost', 'i-trash', 'Remove photo');
-  if (childIds(id).length && S.cur !== id) h += btn('center', 'ghost', 'i-target', 'Open their branch');
+  h += btn('center', 'ghost', 'i-target', 'Show in tree');
   if (S.user && !S.isAdmin && !S.myPersonId && !S.myClaim && !dead) h += btn('claim', 'accent', 'i-me', 'This is me');
   if (isMember() && !manages(id) && !dead && !myHelpReq) h += btn('help', 'ghost', 'i-help', 'Help this person');
   if (S.user) h += btn('report', 'ghost', 'i-share', 'Share news about this person');
@@ -325,7 +514,7 @@ $('#panel').addEventListener('click', e => {
   if (ph) return pickPhoto(ph.dataset.photo);
   if (go) return reveal(go.dataset.go);
   if (!act) return;
-  ({ add: () => addChild(id), edit: () => editPerson(id), center: () => { closePanel(); openBranch(id); },
+  ({ add: () => addChild(id), edit: () => editPerson(id), center: () => { openBranch(id); },
      claim: () => claimPerson(id), link: () => linkAccount(id), delete: () => deletePerson(id),
      help: () => offerHelp(id), report: () => shareNews(id), photo: () => pickPhoto(id), rmphoto: () => removePhoto(id) })[act.dataset.act]?.();
 });
@@ -381,7 +570,7 @@ function addChild(parentId) {
       if (clean(v.note)) data.note = v.note.trim();
       await addDoc(collection(db, 'persons'), data);
       toast(`${name} has been added to the family`);
-      if (S.cur !== parentId) setTimeout(() => openBranch(parentId), 300);
+      S.expanded.add(parentId);
     }
   });
 }
@@ -474,7 +663,7 @@ async function uploadPhoto(id, file) {
     await photoApi({ action: 'upload', personId: id, personName: P(id).name, data: full.split(',')[1] });
     await setDoc(doc(db, 'thumbs', id), { img: thumb, updatedAt: serverTimestamp(), updatedBy: S.user.uid });
     S.fullPhotos.set(id, full);
-    toast(`Photo saved for ${P(id).name}`); refreshPanel();
+    toast(`Photo saved for ${P(id).name}`); burst(id); refreshPanel();
   } catch (e) { console.error(e); toast(friendlyError(e), true); }
 }
 function removePhoto(id) {
@@ -819,9 +1008,9 @@ function setView(v) {
   S.view = v;
   document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.dataset.view === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   ['tree', 'news', 'admin'].forEach(k => { $('#view-' + k).hidden = k !== v; });
-  $('#main').classList.toggle('wide', v !== 'tree');
+  $('#main').classList.toggle('wide', v !== 'tree'); $('#main').classList.toggle('treemode', v === 'tree');
   if (v !== 'tree' && !$('#panel').hidden) closePanel();
-  if (v === 'tree') renderBranch();
+
   if (v === 'news') { renderNews(); localStorage.setItem('ft-news-seen', String(Date.now())); }
   if (v === 'admin') renderAdmin();
   updateBadges();
@@ -961,15 +1150,21 @@ onSnapshot(collection(db, 'persons'), snap => {
   let maxGen = 0, families = 0, memory = 0;
   const st = root ? [[root, 0]] : [];
   while (st.length) { const [id, g] = st.pop(); S.depth.set(id, g); maxGen = Math.max(maxGen, g); if (childIds(id).length) families++; if (P(id).deceased) memory++; childIds(id).forEach(c => st.push([c, g + 1])); }
-  $('#count-top').textContent = `${S.persons.size} members · ${maxGen + 1} generations${memory ? ` · ${memory} in memory` : ''}`;
+  $('#count-top').textContent = `${S.persons.size} members · ${maxGen + 1} generations`;
+  countUp($('#stat-people'), S.persons.size); countUp($('#stat-gens'), maxGen + 1);
+  countUp($('#stat-families'), families); countUp($('#stat-memory'), memory);
+  renderLegend(maxGen);
   if (S.firstRender && root) {
     S.firstRender = false;
-    S.cur = root; S.sel = root;
+    S.expanded = new Set([root, ...childIds(root)]);
     const m = location.hash.match(/p=([\w-]+)/);
-    if (m && S.persons.has(m[1])) { const id = m[1], par = P(id).parentId; S.cur = childIds(id).length || !par ? id : par; S.sel = id; }
-    renderBranch(); hideSplash();
+    update(root, true); hideSplash();
+    setTimeout(() => (m && S.persons.has(m[1])) ? reveal(m[1]) : focusOn(root, { k: innerWidth < 700 ? .72 : .95, fy: .8 }), 350);
   } else {
-    renderBranch(); refreshPanel();
+    for (const id of [...S.expanded]) if (!S.persons.has(id)) S.expanded.delete(id);
+    if (S.selected && !S.persons.has(S.selected)) S.selected = null;
+    update(null, true); refreshPanel();
+    if (S.tab === 'list') renderOutline();
     if (S.view === 'admin') renderAdmin();
   }
 }, err => { console.error(err); hideSplash(); toast('Could not load the family tree. Check your connection and refresh.', true); });
