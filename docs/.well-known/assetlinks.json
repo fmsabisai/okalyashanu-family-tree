@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "app.web.okalyashanu_family_tree.twa",
+    "sha256_cert_fingerprints": ["4D:24:77:F8:99:D6:7E:89:50:A9:9F:33:B0:0D:DB:6B:3E:56:C7:62:C8:5F:7A:E3:03:A0:90:A9:1E:04:D8:BA"]
+  }
+}]

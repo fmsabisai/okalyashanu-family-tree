@@ -3,3 +3,4 @@ node_modules/
 *.log
 # private source data – lives in Firestore, not in the public repo
 data.json
+guide/_build/

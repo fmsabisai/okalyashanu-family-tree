@@ -1760,6 +1760,7 @@ function toggleMenu() {
     ${S.isAdmin || S.myPersonId ? `<button class="btn" role="menuitem" data-m="chat"><svg class="ico" aria-hidden="true"><use href="#i-chat"/></svg>Chat</button>` : ''}
     ${S.myPersonId ? `<button class="btn" role="menuitem" data-m="profile"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg>My profile &amp; skills</button>` : ''}
     ${S.isAdmin ? `<button class="btn" role="menuitem" data-m="admin"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg>Admin desk</button>` : ''}
+    <a class="btn" role="menuitem" href="guide/"><svg class="ico" aria-hidden="true"><use href="#i-help"/></svg>Help &amp; guides</a>
     <button class="btn" role="menuitem" data-m="out"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg>Sign out</button>`;
   document.body.appendChild(m);
   const cr = chip.getBoundingClientRect(); m.style.top = (cr.bottom + 8) + 'px'; m.style.right = Math.max(12, innerWidth - cr.right) + 'px';

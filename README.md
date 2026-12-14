@@ -1,47 +1,55 @@
 # Okalyashanu Family Tree
 
-An interactive, accessible family-tree web app (installable on Android & iOS as a PWA), backed by Firebase.
+The Okalyashanu family tree and family network: a family tree drawn as a pearl millet plant, member profiles and skills, chat, events and volunteering. Backed by Firebase, installable on Android, iPhone, iPad and computers.
 
-- **Live (Firebase):** https://okalyashanu-family-tree.web.app
-- **Live (GitHub Pages):** https://fmsabisai.github.io/okalyashanu-family-tree/
+- **Open the app:** https://okalyashanu-family-tree.web.app
+- **Guides & Android app (download page):** https://okalyashanu-family-tree.web.app/guide/
+- GitHub Pages mirror: https://fmsabisai.github.io/okalyashanu-family-tree/
+
+## Downloads
+
+| What | File |
+|---|---|
+| 📱 **Android app (APK)** | [okalyashanu-family-tree.apk](docs/downloads/okalyashanu-family-tree.apk?raw=1) |
+| ⚡ Quick start (2 pages) | [01-Quick-Start.pdf](docs/guide/01-Quick-Start.pdf?raw=1) |
+| 📘 Complete user guide (11 pages) | [02-Complete-User-Guide.pdf](docs/guide/02-Complete-User-Guide.pdf?raw=1) |
+| 🔑 Sign in without a Google account (1 page) | [03-Sign-in-without-Google.pdf](docs/guide/03-Sign-in-without-Google.pdf?raw=1) |
+| 🤝 Helping relatives: helpers / proxies (2 pages) | [04-Helping-Relatives.pdf](docs/guide/04-Helping-Relatives.pdf?raw=1) |
+| 📲 Installing the app: Android, iPhone, iPad, Mac, Windows (1 page) | [05-Installing-the-App.pdf](docs/guide/05-Installing-the-App.pdf?raw=1) |
+| 🛡️ For the admin and Onkungulu Yezimo (1 page) | [06-Admin-and-Onkungulu-Yezimo.pdf](docs/guide/06-Admin-and-Onkungulu-Yezimo.pdf?raw=1) |
+| 💬 WhatsApp messages to copy | [WhatsApp-messages.md](docs/guide/WhatsApp-messages.md) · [.txt](docs/guide/WhatsApp-messages.txt?raw=1) · [web page with copy buttons](https://okalyashanu-family-tree.web.app/guide/whatsapp.html) |
+| 🔳 QR code card | [okalyashanu-qr-card.png](docs/guide/okalyashanu-qr-card.png?raw=1) |
+
+### Install in short
+- **Android:** download the APK above (allow your browser to install apps when asked), or open the site in Chrome → ⋮ → *Install app*.
+- **iPhone / iPad:** open the site in **Safari** → Share → *Add to Home Screen*.
+- **Mac:** Safari → File → *Add to Dock*.  **Windows:** Chrome/Edge → install icon in the address bar.
 
 ## Features
-- Animated, zoomable tree (D3) – tap a person to reveal their children, with ripple/burst effects and lineage highlighting
-- Details panel with lineage, children, notes and actions
-- Search with keyboard support, and a screen-reader friendly **List view**
-- Accessibility: Montserrat type, WCAG AA+ colour contrast, **A− / A+** text size, **High-contrast** mode, large touch targets, keyboard navigation, reduced-motion support
-- Google sign-in with roles:
-  - **Admin** – edit / add / delete anyone, link Google accounts to people, approve requests
-  - **Linked member** – edit their own node, add children, edit their children's details
-  - Anyone signed-in can press **“This is me”** on their node to request a link
-- Real-time sync + offline cache; installable app (Add to Home Screen)
+- **Overview dashboard**: family numbers and animated charts (ages, work status, skills, professions, help on offer, businesses, places). Tap a bar to see who.
+- **Family tree** as a pannable, zoomable pearl millet plant (D3), with lineage, an Outline view, search, and a memorial style for relatives who passed away.
+- **Profiles & skills directory**: work, profession, skills, business, “looking for work”, “available to help”, with contact buttons. Visible to members only.
+- **Online presence and one-to-one chat.**
+- **Events**: weddings, funerals and gatherings, with map location, tasks and volunteers, plus Google Calendar invites and .ics files.
+- **Sign-in**: Google, or **without a Google account** (the device is the key, approved by the admin).
+- **Roles**: admin · **Onkungulu Yezimo** (trusted knowledge keepers, recommended by members) · helpers (proxies for relatives who are not comfortable with technology) · verified members.
+- **Accessibility**: A−/A+ text size, high-contrast mode, keyboard and screen-reader support.
 
 ## Structure
 ```
 docs/                 the app (served by Firebase Hosting and GitHub Pages)
   index.html, css/app.css, js/app.js, js/firebase-config.js, manifest.webmanifest, sw.js, icons/
-firestore.rules       security rules (who can edit what)
-firebase.json         hosting + firestore config
-scripts/seed.js       one-off importer from data.json
+  guide/              PDF guides, WhatsApp messages, QR card, download page (built by guide/build.py)
+  downloads/          Android APK (Trusted Web Activity)
+  .well-known/        assetlinks.json, which lets the Android app open full screen
+guide/build.py        builds the guides from guide/img screenshots: python guide/build.py
+apps-script/Code.gs   photo gateway to a private Google Drive folder
+firestore.rules       security rules (who can read and edit what)
 ```
-
-## Data model (Firestore)
-| Collection | Doc id | Fields |
-|---|---|---|
-| `persons` | auto (`root` for the root) | `name`, `note?`, `parentId`, `order`, timestamps |
-| `admins` | lower-case email | `role` – add docs here (console) to make more admins |
-| `owners` | lower-case email | `personId`, `personName` – which node a Google account manages |
-| `claims` | lower-case email | pending “This is me” requests |
 
 ## Deploy
 ```bash
 firebase deploy --only hosting,firestore   # Firebase
 git push                                   # GitHub Pages (serves /docs from main)
 ```
-
-## Mobile apps
-The app is a Progressive Web App:
-- **Android:** open the site in Chrome → *Install app* (or the install button in the header).
-- **iPhone/iPad:** open in Safari → Share → *Add to Home Screen*.
-
-To publish to the stores, package the live URL with [PWABuilder](https://www.pwabuilder.com) (Android = Trusted Web Activity, iOS = WKWebView wrapper).
+The Android app wraps the live site, so web changes reach it automatically. It is rebuilt only to change its icon, name or version. The signing key is kept outside this repository.
