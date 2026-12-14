@@ -543,18 +543,18 @@ for t, m in MESSAGES:
 (OUT / 'WhatsApp-messages.md').write_text('\n'.join(md), encoding='utf-8')
 (OUT / 'WhatsApp-messages.txt').write_text('\n\n------------------------------\n\n'.join(f'[{t}]\n\n{m}' for t, m in MESSAGES), encoding='utf-8')
 
-PAGE_CSS = """body{margin:0;font:16px/1.55 Inter,system-ui,sans-serif;color:#16181d;background:#f7f7f5}
+PAGE_CSS = """*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}body{margin:0;font:16px/1.55 Inter,system-ui,sans-serif;color:#16181d;background:#f7f7f5}
 main{max-width:900px;margin:0 auto;padding:24px 16px 60px}
 header{display:flex;align-items:center;gap:12px;margin-bottom:8px}header img{width:52px;height:52px}
 h1{font-size:1.6rem;margin:0}h1 small{display:block;font-size:.85rem;color:#5b6070;font-weight:500}
 h2{font-size:1.15rem;margin:28px 0 10px}a{color:#1d6b45;font-weight:600}
 .card{background:#fff;border:1px solid #e3e4e8;border-radius:14px;padding:16px;margin:10px 0;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
-.card .t{flex:1;min-width:220px}.card b{display:block}.card span{color:#5b6070;font-size:.9rem}
+.card .t{flex:1 1 220px;min-width:0}.card b{display:block}.card span{color:#5b6070;font-size:.9rem}
 .btn{display:inline-flex;align-items:center;gap:6px;padding:10px 16px;border-radius:9px;background:#1d6b45;color:#fff;text-decoration:none;font-weight:600;border:0;cursor:pointer;font:inherit;font-weight:600}
 .btn.ghost{background:#fff;color:#16181d;border:1px solid #d6d8dd}
 .big{background:#1d6b45;color:#fff;border-radius:16px;padding:18px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}.big a{color:#fff}
 .big .btn{background:#fff;color:#1d6b45}.qr{width:120px;height:120px;background:#fff;border-radius:10px;padding:6px}
-pre{white-space:pre-wrap;font:inherit;margin:8px 0 10px;background:#f1f8f3;border-radius:10px;padding:12px;border:1px solid #d4e9dc}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:8px 0 10px;background:#f1f8f3;border-radius:10px;padding:12px;border:1px solid #d4e9dc}
 .msg{background:#fff;border:1px solid #e3e4e8;border-radius:14px;padding:14px 16px;margin:12px 0}.msg h3{margin:0;font-size:1rem}
 .row{display:flex;gap:8px;flex-wrap:wrap}"""
 def qr_png_data(url):
@@ -571,7 +571,7 @@ index = f'''<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta nam
 <link rel="icon" href="../icons/favicon-32.png">{FONT}<style>{PAGE_CSS}</style></head><body><main>
 <header><img src="../icons/icon-192.png" alt=""><h1>Guides &amp; downloads<small>Okalyashanu Family Tree</small></h1></header>
 <p><a href="../">← Back to the app</a></p>
-<div class="big"><img class="qr" src="{qr_png_data(APK)}" alt="QR code for the Android app"><div style="flex:1;min-width:220px"><b style="font-size:1.2rem">Android app</b><br>Download and install on your Android phone or tablet. On iPhone, iPad or Mac, see “Installing the app” below.</div>
+<div class="big"><img class="qr" src="{qr_png_data(APK)}" alt="QR code for the Android app"><div style="flex:1 1 200px;min-width:0"><b style="font-size:1.2rem">Android app</b><br>Download and install on your Android phone or tablet. On iPhone, iPad or Mac, see “Installing the app” below.</div>
 <a class="btn" href="{APK}">Download for Android</a></div>
 <h2>User guides (PDF)</h2>{cards}
 <h2>Share with the family</h2>
