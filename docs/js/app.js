@@ -411,7 +411,7 @@ addEventListener('hashchange', () => {
 });
 function renderBranch() { if (!S.rootId) return; update(null, false); if (S.tab === 'list') renderOutline(); }
 
-/* ----- line of descent: the person, born to their parent, born to … down to generation 1 ----- */
+/* ----- line of descent: the person, child of their parent, child of … down to generation 1 ----- */
 function descentHTML(id) {
   const line = [id, ...ancestors(id).slice().reverse()], g = x => (S.depth.get(x) || 0) + 1;
   if (line.length === 1) return `<section class="p-section"><h3>Line of descent</h3><p class="help">${esc(P(id).name)} is the <strong>first generation</strong> of the family tree.</p></section>`;
@@ -419,7 +419,7 @@ function descentHTML(id) {
   return `<section class="p-section"><h3>Line of descent</h3>
     <p class="help">${esc(first)} descends through ${line.length - 1} generation${line.length === 2 ? '' : 's'} to the first generation.</p>
     <ol class="descent" aria-label="Line of descent of ${esc(P(id).name)}">${line.map((x, i) => `<li class="${i ? '' : 'self'}${i === line.length - 1 ? ' root' : ''}" style="--c:${genColor(g(x) - 1)}">
-      ${i ? '<span class="born">born to</span>' : ''}
+      ${i ? '<span class="born">child of</span>' : ''}
       ${i ? `<button data-go="${x}">${isDead(x) ? '† ' : ''}${esc(P(x).name)}</button>` : `<strong>${isDead(x) ? '† ' : ''}${esc(P(x).name)}</strong>`}
       <span class="gchip">Gen ${g(x)}${i === line.length - 1 ? ' · first generation' : ''}</span></li>`).join('')}</ol></section>`;
 }
@@ -917,12 +917,12 @@ function chainEditor(pre, init = [], onChange = () => {}) {
   };
   return { html, bind, get };
 }
-// "Born to … born to …" for a person who is not in the tree yet.
+// "Child of … child of …" for a person who is not in the tree yet.
 function chainLineHTML(name, chain) {
   const items = [`<li class="self"><strong>${esc(name)}</strong><span class="gchip">new</span></li>`];
-  chain.forEach(c => items.push(`<li><span class="born">born to</span>${esc(c.name)} <span class="gchip">${c.id ? 'in the tree' : 'new'}</span></li>`));
+  chain.forEach(c => items.push(`<li><span class="born">child of</span>${esc(c.name)} <span class="gchip">${c.id ? 'in the tree' : 'new'}</span></li>`));
   const top = chain[chain.length - 1];
-  if (top && top.id) ancestors(top.id).slice().reverse().forEach(a => items.push(`<li class="known"><span class="born">born to</span>${esc(P(a).name)} <span class="gchip">Gen ${(S.depth.get(a) || 0) + 1}${P(a).parentId ? '' : ' · first generation'}</span></li>`));
+  if (top && top.id) ancestors(top.id).slice().reverse().forEach(a => items.push(`<li class="known"><span class="born">child of</span>${esc(P(a).name)} <span class="gchip">Gen ${(S.depth.get(a) || 0) + 1}${P(a).parentId ? '' : ' · first generation'}</span></li>`));
   return `<ol class="descent">${items.join('')}</ol>`;
 }
 // "I am not in the tree yet": full name, the line back towards generation 1, notes, children; review, then send.
