@@ -73,7 +73,7 @@ service cloud.firestore {
     match /claims/{e} {
       allow read: if signedIn() && (e == email() || isAdmin());
       allow create, update: if signedIn() && e == email()
-         && request.resource.data.keys().hasOnly(['personId','personName','displayName','message','motherName','descendants','joinNew','parentId','parentName','lineage','children','createdAt'])
+         && request.resource.data.keys().hasOnly(['personId','personName','displayName','message','motherName','descendants','joinNew','parentId','parentName','lineage','children','chain','createdAt'])
          && request.resource.data.personId is string
          && (!('message' in request.resource.data) || str(request.resource.data.message, 500))
          && (!('motherName' in request.resource.data) || str(request.resource.data.motherName, 80))
@@ -83,7 +83,8 @@ service cloud.firestore {
          && (!('parentName' in request.resource.data) || str(request.resource.data.parentName, 80))
          && (!('lineage' in request.resource.data) || str(request.resource.data.lineage, 1000))
          && (!('joinNew' in request.resource.data) || request.resource.data.joinNew is bool)
-         && (!('children' in request.resource.data) || (request.resource.data.children is list && request.resource.data.children.size() <= 30));
+         && (!('children' in request.resource.data) || (request.resource.data.children is list && request.resource.data.children.size() <= 30))
+         && (!('chain' in request.resource.data) || (request.resource.data.chain is list && request.resource.data.chain.size() <= 20));
       allow delete: if signedIn() && (e == email() || isAdmin());
     }
 

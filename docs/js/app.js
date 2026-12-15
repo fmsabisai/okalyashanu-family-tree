@@ -411,6 +411,18 @@ addEventListener('hashchange', () => {
 });
 function renderBranch() { if (!S.rootId) return; update(null, false); if (S.tab === 'list') renderOutline(); }
 
+/* ----- line of descent: the person, born to their parent, born to … down to generation 1 ----- */
+function descentHTML(id) {
+  const line = [id, ...ancestors(id).slice().reverse()], g = x => (S.depth.get(x) || 0) + 1;
+  if (line.length === 1) return `<section class="p-section"><h3>Line of descent</h3><p class="help">${esc(P(id).name)} is the <strong>first generation</strong> of the family tree.</p></section>`;
+  const first = P(id).name.split(' ')[0];
+  return `<section class="p-section"><h3>Line of descent</h3>
+    <p class="help">${esc(first)} descends through ${line.length - 1} generation${line.length === 2 ? '' : 's'} to the first generation.</p>
+    <ol class="descent" aria-label="Line of descent of ${esc(P(id).name)}">${line.map((x, i) => `<li class="${i ? '' : 'self'}${i === line.length - 1 ? ' root' : ''}" style="--c:${genColor(g(x) - 1)}">
+      ${i ? '<span class="born">born to</span>' : ''}
+      ${i ? `<button data-go="${x}">${isDead(x) ? '† ' : ''}${esc(P(x).name)}</button>` : `<strong>${isDead(x) ? '† ' : ''}${esc(P(x).name)}</strong>`}
+      <span class="gchip">Gen ${g(x)}${i === line.length - 1 ? ' · first generation' : ''}</span></li>`).join('')}</ol></section>`;
+}
 /* ----- lineage crumbs ----- */
 function renderCrumbs() {
   const id = S.selected && S.persons.has(S.selected) ? S.selected : S.rootId; if (!id) return;
@@ -521,9 +533,7 @@ function openPanel(id) {
       <div><dt>Resting place</dt><dd>${p.burialPlace ? esc(p.burialPlace) : 'Not recorded'}</dd></div>
       </dl></div></section>`;
   }
-  if (anc.length) h += `<section class="p-section"><h3>Lineage</h3><nav class="lineage" aria-label="Lineage">` +
-    anc.map(a => `<button data-go="${a}">${isDead(a) ? '† ' : ''}${esc(P(a).name)}</button><span class="sep" aria-hidden="true">›</span>`).join('') +
-    `<strong>${esc(p.name)}</strong></nav></section>`;
+  h += descentHTML(id);
   if (p.note) h += `<section class="p-section"><h3>About</h3><p class="p-note">${esc(p.note)}</p></section>`;
 
   h += `<section class="p-section"><h3>Children (${kids.length})</h3>`;
@@ -823,71 +833,186 @@ function namePills(pre, init = []) {
   };
   return { html, bind, get: () => { add(); return [...list]; } };
 }
-// "I am not in the tree yet": full name, parent (from the tree or typed), lineage, children; review, then send.
+// ---- matching typed names against the tree (for suggestions) ----
+const normName = v => String(v || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z\s'-]/g, ' ').split(/\s+/).filter(w => w.length > 1);
+function nameScore(a, b) {
+  const A = normName(a), B = normName(b); if (!A.length || !B.length) return 0;
+  const common = A.filter(w => B.includes(w)).length;
+  if (!common || (common < 2 && A[0] !== B[0])) return 0;   // a shared surname alone is not enough
+  return common / Math.max(A.length, B.length);
+}
+const relName = k => k === 0 ? 'mother or father' : k === 1 ? 'grandparent' : 'great-'.repeat(k - 1) + 'grandparent';
+// chain[0] = mother or father, chain[1] = grandparent, … Each item {name, id?}. Suggest where the person belongs:
+// a person in the tree matching chain[k], whose own ancestors match chain[k+1], chain[k+2], …
+function suggestPlaces(chain) {
+  const n = chain.length, out = [];
+  if (!n || !chain[0].name) return out;
+  const sc = (c, pid) => c.id ? (c.id === pid ? 1.5 : 0) : nameScore(c.name, P(pid).name);
+  for (const p of S.persons.values()) for (let k = 0; k < n; k++) {
+    const s0 = sc(chain[k], p.id); if (!s0) continue;
+    let score = s0, hits = 1, checked = 1; const marks = [true];
+    for (let j = k + 1, a = P(p.parentId); j < n && a; j++, a = P(a.parentId)) { const v = sc(chain[j], a.id); score += v; marks.push(v > 0); checked++; if (v > 0) hits++; }
+    out.push({ id: p.id, k, score: score - k * .35, hits, checked, marks });
+  }
+  out.sort((a, b) => b.score - a.score || a.k - b.k);
+  const seen = new Set();
+  return out.filter(r => r.score > .45 && !seen.has(r.id) && seen.add(r.id)).slice(0, 4);
+}
+function recHTML(r, chain) {
+  const g = (S.depth.get(r.id) || 0) + 1;
+  return `<strong>${esc(P(r.id).name)}</strong> <span class="gchip">Gen ${g}</span><br>
+    <span class="help">${r.k === 0 ? 'as the mother or father' : `as the ${relName(r.k)}; ${chain.slice(0, r.k).map(c => '“' + esc(c.name) + '”').join(', ')} would be added in between`}
+    · ${r.hits} of ${r.checked} name${r.checked === 1 ? '' : 's'} match</span>
+    <span class="marks" aria-hidden="true">${r.marks.map(m => m ? '✓' : '·').join('')}</span>`;
+}
+// The line of names a relative enters, from their parent back towards generation 1.
+function chainEditor(pre, init = [], onChange = () => {}) {
+  let rows = init.length ? init.map(r => ({ name: r.name || '', id: r.id && P(r.id) ? r.id : '' })) : [{ name: '', id: '' }];
+  const label = i => i === 0 ? 'Your mother or father' : i === 1 ? 'Their mother or father (your grandparent)' : `Next generation up (your ${relName(i)})`;
+  const html = `<div class="field"><label>Your line, from your mother or father back towards the first generation</label>
+      <p class="help">Start with your mother or father, then their mother or father, and so on as far back as you know. When a name pops up from the tree, choose it: the tree then knows the rest of the line.</p>
+      <ol class="chain" id="${pre}-rows"></ol>
+      <button type="button" class="btn small ghost" id="${pre}-more"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Add an earlier generation</button></div>
+    <div id="${pre}-sug" class="sugbox" aria-live="polite"></div>`;
+  let t;
+  const sug = () => { clearTimeout(t); t = setTimeout(() => {
+    const ch = get(), recs = suggestPlaces(ch), box = $(`#${pre}-sug`); if (!box) return;
+    box.innerHTML = !ch.length ? '' : recs.length ? `<div class="sug-h">Where you may belong in the tree</div>${recs.map(r => `<div class="sug"><span>${recHTML(r, ch)}</span>
+        ${ch[r.k].id === r.id ? '<span class="badge green">Chosen</span>' : `<button type="button" class="btn small" data-userec="${r.id}" data-k="${r.k}">That is my family</button>`}</div>`).join('')}`
+      : '<p class="help">No match in the tree yet. That is fine: the admin will place you.</p>';
+    onChange(ch);
+  }, 250); };
+  const draw = () => {
+    const ol = $(`#${pre}-rows`); if (!ol) return;
+    ol.innerHTML = rows.map((r, i) => `<li><span class="cnum">${i + 1}</span><div class="cin"><label for="${pre}-r${i}">${label(i)}</label>
+      ${r.id ? `<div class="jpick"><span><strong>${esc(P(r.id).name)}</strong> <span class="gchip">in the tree</span><br><span class="help">The tree knows the rest: ${esc(lineageOf(P(r.id).parentId) || 'first generation')}</span></span>
+          <button type="button" class="jx" data-unpick="${i}" aria-label="Type a different name">×</button></div>`
+        : `<div class="jrow"><input id="${pre}-r${i}" data-i="${i}" autocomplete="off" maxlength="80" placeholder="Full name" value="${esc(r.name)}">
+          ${i > 0 && i === rows.length - 1 ? `<button type="button" class="jx" data-rmrow="${i}" aria-label="Remove this generation">×</button>` : ''}</div>
+          <div class="pick-results" id="${pre}-res${i}"></div>`}</div></li>`).join('');
+    const last = rows[rows.length - 1]; $(`#${pre}-more`).hidden = !!last.id || rows.length >= 15;
+    sug();
+  };
+  const get = () => { const out = []; for (const r of rows) { const n = r.id ? P(r.id).name : clean(r.name).slice(0, 80); if (!n) break; out.push({ name: n, id: r.id || '' }); } return out; };
+  const bind = () => {
+    const ol = $(`#${pre}-rows`);
+    ol.oninput = e => {
+      const i = +e.target.dataset.i; if (isNaN(i)) return; rows[i].name = e.target.value;
+      const words = normName(e.target.value), res = $(`#${pre}-res${i}`);
+      const hits = words.length ? [...S.persons.values()].map(p => [p, nameScore(e.target.value, p.name) || (words.some(w => p.name.toLowerCase().includes(w)) ? .1 : 0)]).filter(a => a[1])
+        .sort((a, b) => b[1] - a[1]).slice(0, 6).map(a => a[0]) : [];
+      res.innerHTML = hits.map(p => `<button type="button" data-pick="${p.id}" data-row="${i}">${dotHTML(p.id)}<span><strong>${p.deceased ? '† ' : ''}${esc(p.name)}</strong><br>
+        <span class="help">${P(p.parentId) ? 'Child of ' + esc(P(p.parentId).name) : 'First generation'} · Gen ${(S.depth.get(p.id) || 0) + 1}</span></span></button>`).join('');
+      sug();
+    };
+    ol.onkeydown = e => { if (e.key === 'Enter' && e.target.dataset.i) { e.preventDefault(); } };
+    ol.onclick = e => {
+      const pk = e.target.closest('[data-pick]'); if (pk) { const i = +pk.dataset.row; rows[i] = { name: P(pk.dataset.pick).name, id: pk.dataset.pick }; rows.length = i + 1; draw(); return; }
+      const up = e.target.closest('[data-unpick]'); if (up) { rows[+up.dataset.unpick].id = ''; draw(); $(`#${pre}-r${up.dataset.unpick}`)?.focus(); return; }
+      const rm = e.target.closest('[data-rmrow]'); if (rm) { rows.splice(+rm.dataset.rmrow, 1); draw(); }
+    };
+    $(`#${pre}-more`).onclick = () => { if (!clean(rows[rows.length - 1].name)) { $(`#${pre}-r${rows.length - 1}`)?.focus(); toast('Please fill in this generation first', true); return; } rows.push({ name: '', id: '' }); draw(); $(`#${pre}-r${rows.length - 1}`)?.focus(); };
+    $(`#${pre}-sug`).onclick = e => { const b = e.target.closest('[data-userec]'); if (!b) return; const k = +b.dataset.k; rows[k] = { name: P(b.dataset.userec).name, id: b.dataset.userec }; rows.length = k + 1; draw(); };
+    draw();
+  };
+  return { html, bind, get };
+}
+// "Born to … born to …" for a person who is not in the tree yet.
+function chainLineHTML(name, chain) {
+  const items = [`<li class="self"><strong>${esc(name)}</strong><span class="gchip">new</span></li>`];
+  chain.forEach(c => items.push(`<li><span class="born">born to</span>${esc(c.name)} <span class="gchip">${c.id ? 'in the tree' : 'new'}</span></li>`));
+  const top = chain[chain.length - 1];
+  if (top && top.id) ancestors(top.id).slice().reverse().forEach(a => items.push(`<li class="known"><span class="born">born to</span>${esc(P(a).name)} <span class="gchip">Gen ${(S.depth.get(a) || 0) + 1}${P(a).parentId ? '' : ' · first generation'}</span></li>`));
+  return `<ol class="descent">${items.join('')}</ol>`;
+}
+// "I am not in the tree yet": full name, the line back towards generation 1, notes, children; review, then send.
 function joinTree(st = {}) {
   if (!S.user) return signIn();
-  const pp = personPicker('jt', st.parentId, st.parentName), kids = namePills('jk', st.children || []);
+  const ch = chainEditor('jc', st.chain || (st.parentName ? [{ name: st.parentName, id: st.parentId }] : [])), kids = namePills('jk', st.children || []);
   formDialog({ title: 'Ask to be added to the family tree', ok: 'Review and send', okClass: 'accent',
-    html: `<p class="lead">Tell the admin who you are and where you belong. The admin adds you (and your children) to the tree and accepts you.</p>
+    html: `<p class="lead">Tell the admin who you are and where you come from. The admin adds you (and your children) to the tree and accepts you.</p>
       <div class="field"><label for="jt-name">Your full name</label><input id="jt-name" maxlength="80" autocomplete="name" value="${esc(st.name || '')}"></div>
-      ${pp.html}
-      <div class="field"><label for="jt-lin">Your lineage (if you know it)</label><textarea id="jt-lin" rows="2" maxlength="1000" placeholder="e.g. My father Petrus is the son of Johannes, son of Shikongo…">${esc(st.lineage || '')}</textarea>
-        <p class="help">Who your mother or father descends from, as far back as you know. Most helpful if they are not in the tree.</p></div>
+      ${ch.html}
+      <div class="field"><label for="jt-lin">Anything else that helps (optional)</label><textarea id="jt-lin" rows="2" maxlength="1000" placeholder="e.g. village, clan, other relatives in the tree">${esc(st.lineage || '')}</textarea></div>
       ${kids.html}`,
-    onOpen: () => { pp.bind(); kids.bind(); },
+    onOpen: () => { ch.bind(); kids.bind(); },
     onSubmit: async () => {
-      const name = clean($('#jt-name').value).slice(0, 80), par = pp.get(), children = kids.get(), lineage = String($('#jt-lin').value || '').trim().slice(0, 1000);
+      const name = clean($('#jt-name').value).slice(0, 80), chain = ch.get(), children = kids.get(), lineage = String($('#jt-lin').value || '').trim().slice(0, 1000);
       if (!name) { toast('Please type your full name', true); return false; }
-      if (!par.id && !par.text) { toast('Please give your mother or father', true); return false; }
-      const next = { name, parentId: par.id, parentName: par.text, lineage, children };
-      setTimeout(() => joinReview(next), 0); return false;
+      if (!chain.length) { toast('Please give at least your mother or father', true); return false; }
+      setTimeout(() => joinReview({ name, chain, lineage, children }), 0); return false;
     } });
 }
 function joinReview(st) {
+  const best = suggestPlaces(st.chain)[0];
   formDialog({ title: 'Please check before sending', ok: 'Confirm and send', okClass: 'success',
-    html: `<div class="admin-item"><div class="who">${esc(st.name)}</div>
-        <div class="what">Child of <strong>${esc(st.parentName)}</strong>${st.parentId ? '' : ' (not in the tree yet)'}</div>
-        ${st.parentId ? `<div class="what">${esc(lineageOf(st.parentId))} › <strong>${esc(st.name)}</strong></div>` : ''}
-        ${st.lineage ? `<p class="msg"><strong>Lineage:</strong> ${esc(st.lineage)}</p>` : ''}
-        <div class="what" style="margin-top:.4rem">${st.children.length ? `Children (${st.children.length}):` : 'No children listed'}</div>
+    html: `<div class="admin-item"><div class="who">Your line of descent</div>${chainLineHTML(st.name, st.chain)}
+        ${best ? `<div class="sug" style="margin-top:.6rem"><span><span class="help">The app suggests placing you under</span><br>${recHTML(best, st.chain)}</span></div>` : ''}
+        ${st.lineage ? `<p class="msg"><strong>Also:</strong> ${esc(st.lineage)}</p>` : ''}
+        <div class="what" style="margin-top:.4rem">${st.children.length ? `Your children (${st.children.length}):` : 'No children listed'}</div>
         <div class="jpills">${st.children.map(c => `<span class="jpill">${esc(c)}</span>`).join('')}</div></div>
       <button type="button" class="btn ghost small" id="jr-edit"><svg class="ico" aria-hidden="true"><use href="#i-edit"/></svg>Change something</button>`,
     onOpen: () => { $('#jr-edit').onclick = () => joinTree(st); },
     onSubmit: async () => {
-      const data = { personId: '', personName: '', displayName: st.name, joinNew: true, parentId: st.parentId || '', parentName: st.parentName, lineage: st.lineage, children: st.children, message: '', createdAt: serverTimestamp() };
+      const c0 = st.chain[0];
+      const data = { personId: '', personName: '', displayName: st.name, joinNew: true, parentId: c0.id || '', parentName: c0.name, chain: st.chain, lineage: st.lineage, children: st.children, message: '', createdAt: serverTimestamp() };
       await setDoc(doc(db, 'claims', S.email), data);
       S.myClaim = data; notifyServer('claim', S.email);
-      logAct('claim.request', st.parentId || '', `Asked to be added as a child of ${st.parentName}${st.children.length ? ` with ${st.children.length} child${st.children.length === 1 ? '' : 'ren'}` : ''}`, st.name);
+      logAct('claim.request', c0.id || '', `Asked to be added: ${[st.name, ...st.chain.map(c => c.name)].join(' ← ')}${st.children.length ? ` (with ${st.children.length} child${st.children.length === 1 ? '' : 'ren'})` : ''}`, st.name);
       renderBanner(); setTimeout(() => accessRequested(st.name), 300);
     } });
 }
-// Admin: create the person (and their children) under the right parent, link the account, verify.
+const claimChain = x => (x.chain && x.chain.length) ? x.chain.map(c => ({ name: c.name, id: c.id && P(c.id) ? c.id : '' })) : (x.parentName ? [{ name: x.parentName, id: x.parentId && P(x.parentId) ? x.parentId : '' }] : []);
+// Admin: confirm one of the app's suggestions (or choose another parent), then create the missing ancestors,
+// the person and their children in one go, link the account and verify.
 function addJoin(x) {
-  const pp = personPicker('aj', x.parentId, x.parentName);
+  const chain = claimChain(x), recs = suggestPlaces(chain), pp = personPicker('aj', '', chain[0]?.name || '');
+  const opt = (v, inner, on) => `<label class="sug opt"><input type="radio" name="ajplace" value="${v}" ${on ? 'checked' : ''}><span>${inner}</span></label>`;
   formDialog({ title: `Add ${x.displayName || 'this relative'} to the tree`, ok: 'Add and verify', okClass: 'success',
-    html: `${x.lineage ? `<p class="msg"><strong>Their lineage:</strong> ${esc(x.lineage)}</p>` : ''}
+    html: `<div class="admin-item"><div class="who">Line they gave</div>${chainLineHTML(x.displayName || '', chain)}${x.lineage ? `<p class="msg"><strong>Also:</strong> ${esc(x.lineage)}</p>` : ''}</div>
       <div class="field"><label for="aj-name">Full name</label><input id="aj-name" maxlength="80" value="${esc(x.displayName || '')}"></div>
-      ${pp.html.replace('Your mother or father', 'Their mother or father (the new person goes under this person)')}
+      <div class="field"><label>Where to place them (suggested by the app; please confirm)</label>
+        ${recs.map((r, i) => opt(`${r.id}|${r.k}`, recHTML(r, chain), i === 0)).join('')}
+        ${opt('other', '<strong>Somewhere else</strong><br><span class="help">Choose their mother or father yourself</span>', !recs.length)}
+        <div id="aj-other" hidden>${pp.html.replace('Your mother or father', 'Their mother or father')}</div>
+        <div id="aj-mid"></div></div>
       ${(x.children || []).length ? `<div class="field"><label>Their children (added under them)</label>${x.children.map((c, i) => `<div class="jrow"><input type="checkbox" id="aj-c${i}" checked aria-label="Add this child"><input class="aj-cn" data-i="${i}" maxlength="80" value="${esc(c)}" aria-label="Child ${i + 1} name"></div>`).join('')}
         <p class="help">Untick a child who is already in the tree or should not be added.</p></div>` : ''}`,
-    onOpen: () => pp.bind(),
+    onOpen: () => {
+      pp.bind();
+      const upd = () => {
+        const v = document.querySelector('input[name=ajplace]:checked')?.value || 'other';
+        $('#aj-other').hidden = v !== 'other';
+        const k = v === 'other' ? 0 : +v.split('|')[1];
+        $('#aj-mid').innerHTML = k ? `<p class="help" style="margin-top:.6rem">These ancestors are not in the tree yet and will be added, each under the one above:</p>` +
+          chain.slice(0, k).reverse().map((c, i) => `<div class="jrow"><span class="gchip">${relName(k - 1 - i)}</span><input class="aj-mid" data-k="${k - 1 - i}" maxlength="80" value="${esc(c.name)}" aria-label="Name of their ${relName(k - 1 - i)}"></div>`).join('') : '';
+      };
+      document.querySelectorAll('input[name=ajplace]').forEach(r => r.onchange = upd); upd();
+    },
     onSubmit: async () => {
-      const name = clean($('#aj-name').value).slice(0, 80), par = pp.get();
-      if (!name) { toast('Please type the name', true); return false; }
-      if (!par.id) { toast('Please choose the mother or father from the tree. If they are missing, add them first.', true); return false; }
+      const name = clean($('#aj-name').value).slice(0, 80); if (!name) { toast('Please type the name', true); return false; }
+      const v = document.querySelector('input[name=ajplace]:checked')?.value || 'other';
+      let baseId, k = 0;
+      if (v === 'other') { baseId = pp.get().id; if (!baseId) { toast('Please choose the mother or father from the tree. If they are missing, add them first.', true); return false; } }
+      else { [baseId, k] = [v.split('|')[0], +v.split('|')[1]]; }
+      const mids = [...document.querySelectorAll('.aj-mid')].map(i => clean(i.value).slice(0, 80));   // from the oldest down to the parent
+      if (mids.some(m => !m)) { toast('Please fill in every ancestor name', true); return false; }
       const kids = [...document.querySelectorAll('.aj-cn')].filter(i => $(`#aj-c${i.dataset.i}`).checked).map(i => clean(i.value).slice(0, 80)).filter(Boolean);
-      const b = writeBatch(db), me = doc(collection(db, 'persons')), stamp = { createdAt: serverTimestamp(), createdBy: S.user.uid, updatedAt: serverTimestamp(), updatedBy: S.user.uid };
-      const order = Math.max(-1, ...childIds(par.id).map(k => P(k).order ?? 0)) + 1;
-      b.set(me, { name, parentId: par.id, order, ...stamp });
-      const kidRefs = kids.map((k, i) => { const r = doc(collection(db, 'persons')); b.set(r, { name: k, parentId: me.id, order: i, ...stamp }); return r; });
+      const b = writeBatch(db), stamp = { createdAt: serverTimestamp(), createdBy: S.user.uid, updatedAt: serverTimestamp(), updatedBy: S.user.uid };
+      let parent = baseId, order = Math.max(-1, ...childIds(baseId).map(c => P(c).order ?? 0)) + 1; const made = [];
+      for (const m of mids) { const r = doc(collection(db, 'persons')); b.set(r, { name: m, parentId: parent, order, ...stamp }); made.push([r.id, m, parent]); parent = r.id; order = 0; }
+      const me = doc(collection(db, 'persons')); b.set(me, { name, parentId: parent, order, ...stamp });
+      const kidRefs = kids.map((c, i) => { const r = doc(collection(db, 'persons')); b.set(r, { name: c, parentId: me.id, order: i, ...stamp }); return r; });
       b.set(doc(db, 'owners', x.email), { personId: me.id, personName: name, displayName: x.displayName || name, email: x.email, assignedAt: serverTimestamp() }, { merge: true });
       b.delete(doc(db, 'claims', x.email));
       await b.commit();
       notifyServer('approved', x.email);
-      logAct('person.add', me.id, `Added as a child of ${P(par.id).name} (joined the tree${kids.length ? ` with ${kids.length} child${kids.length === 1 ? '' : 'ren'}` : ''})`, name);
+      const nm = id => P(id)?.name || made.find(m => m[0] === id)?.[1] || '';
+      made.forEach(([id, m, par]) => logAct('person.add', id, `Added as a child of ${nm(par)} (ancestor of a new member)`, m));
+      logAct('person.add', me.id, `Added as a child of ${nm(parent)} (joined the tree${kids.length ? ` with ${kids.length} child${kids.length === 1 ? '' : 'ren'}` : ''})`, name);
       kidRefs.forEach((r, i) => logAct('person.add', r.id, `Added as a child of ${name}`, kids[i]));
       logAct('claim.approve', me.id, `Verified ${x.displayName || ''} (${idLabel(x.email)})`, name);
-      toast(`${name} was added under ${P(par.id).name}${kids.length ? ` with ${kids.length} child${kids.length === 1 ? '' : 'ren'}` : ''} and verified`);
+      toast(`${name} was added${mids.length ? ` with ${mids.length} new ancestor${mids.length === 1 ? '' : 's'}` : ''}${kids.length ? ` and ${kids.length} child${kids.length === 1 ? '' : 'ren'}` : ''}, and verified`);
       setTimeout(() => reveal(me.id), 900);
     } });
 }
@@ -1190,11 +1315,12 @@ function renderAdmin() {
   if (S.adminTab === 'requests') {
     h += `<h2 class="section-title">“This is me” requests</h2><div class="admin-list">${S.claims.length ? S.claims.map(x => `
       <div class="admin-item new"><div class="who">${esc(x.displayName || x.email)} <span class="what">${esc(idLabel(x.email))}</span></div>
-        ${x.joinNew ? `<div class="what"><strong>Not in the tree yet</strong>: asks to be added as a child of <strong>${esc(x.parentName || '?')}</strong>${x.parentId && P(x.parentId) ? '' : ' (parent not in the tree)'}</div>
-        ${x.parentId && P(x.parentId) ? `<div class="what">${esc(lineageOf(x.parentId))} › <strong>${esc(x.displayName || '')}</strong></div>` : ''}
-        ${x.lineage ? `<p class="msg"><strong>Lineage:</strong> ${esc(x.lineage)}</p>` : ''}
+        ${x.joinNew ? `<div class="what"><strong>Not in the tree yet</strong>: asks to be added. Their line:</div>
+        ${chainLineHTML(x.displayName || '', claimChain(x))}
+        ${(r => r ? `<div class="what">App suggestion: under <strong>${esc(P(r.id).name)}</strong> (${r.hits} of ${r.checked} names match)</div>` : '<div class="what">No match found by the app: choose the place yourself.</div>')(suggestPlaces(claimChain(x))[0])}
+        ${x.lineage ? `<p class="msg"><strong>Also:</strong> ${esc(x.lineage)}</p>` : ''}
         ${(x.children || []).length ? `<div class="what">Children:</div><div class="jpills">${x.children.map(c => `<span class="jpill">${esc(c)}</span>`).join('')}</div>` : ''}
-        <div class="row"><button class="btn small success" data-addjoin="${esc(x.email)}"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Add to the tree and verify</button>
+        <div class="row"><button class="btn small success" data-addjoin="${esc(x.email)}"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Review suggestion and add</button>
           <button class="btn small ghost" data-matchjoin="${esc(x.email)}">Already in the tree</button>
           ${x.parentId && P(x.parentId) ? `<button class="btn small ghost" data-view="${esc(x.parentId)}">View parent</button>` : ''}
           <button class="btn small danger" data-reject="${esc(x.email)}">Reject</button></div></div>` : `
