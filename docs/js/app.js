@@ -335,11 +335,58 @@ $('#zoom-in').onclick = () => svg.transition().duration(300).call(zoom.scaleBy, 
 $('#zoom-out').onclick = () => svg.transition().duration(300).call(zoom.scaleBy, 1 / 1.3);
 $('#zoom-fit').onclick = () => fitAll();
 function collapseAll() { S.expanded = new Set([S.rootId]); S.selected = null; update(S.rootId); setTimeout(() => fitAll(1), 60); }
-$('#collapse-all').onclick = collapseAll;
+$('#collapse-all').onclick = () => { collapseAll(); toast('Folded back to the first generations'); };
+
+/* ----- tree tools: expand all, one branch at a time, full screen ----- */
+function expandAll() {
+  const n = [...S.persons.keys()].filter(id => childIds(id).length);
+  S.expanded = new Set([S.rootId, ...n]); update(S.rootId); setTimeout(() => fitAll(1), 80);
+  toast('Every branch is open. Use the zoom buttons or pinch to look closer');
+}
+$('#expand-all').onclick = expandAll;
+// Keep only the chosen person's line open (the rest of the tree folds away).
+function keepOnly(id) { S.expanded = new Set([S.rootId, ...ancestors(id), id]); }
+S.oneBranch = localStorage.getItem('ft-onebranch') === '1';
+function setOneBranch(on, quiet) {
+  S.oneBranch = on; try { localStorage.setItem('ft-onebranch', on ? '1' : '0'); } catch {}
+  $('#one-branch').setAttribute('aria-pressed', String(on));
+  if (quiet) return;
+  if (on && S.selected && S.persons.has(S.selected)) { keepOnly(S.selected); update(S.selected); setTimeout(() => focusOn(S.selected), 80); }
+  toast(on ? 'One branch at a time: opening a person folds the other branches' : 'Branches now stay open as you explore');
+}
+setOneBranch(S.oneBranch, true);
+$('#one-branch').onclick = () => setOneBranch(!S.oneBranch);
+const isTreeFull = () => document.body.classList.contains('tree-full');
+function setTreeFull(on) {
+  if (on === isTreeFull()) return;
+  if (on) { if (S.view !== 'tree') setView('tree'); if (S.tab !== 'tree') { S.tab = 'tree'; setTabs(); } }
+  document.body.classList.toggle('tree-full', on);
+  const b = $('#tree-full'); b.setAttribute('aria-pressed', String(on));
+  b.innerHTML = `<svg class="ico" aria-hidden="true"><use href="#${on ? 'i-exitfull' : 'i-full'}"/></svg><span>${on ? 'Exit full screen' : 'Full screen'}</span>`;
+  b.title = on ? 'Back to the normal page' : 'Show the tree on the whole screen';
+  if (on) { const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el)?.catch?.(() => {}); }
+  else if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document)?.catch?.(() => {});
+  hideTip(); setTimeout(() => (S.selected && S.pos.get(S.selected) ? focusOn(S.selected) : fitAll(1)), 250);
+  if (on) toast(matchMedia('(hover: none)').matches ? 'Drag to move around the tree, pinch to zoom' : 'Drag to move around, scroll to zoom, double-click to zoom in. Esc to leave');
+}
+// Map-style moving around: double-click empty space to zoom in there (Shift to zoom out); in full screen, arrow keys pan and + / − zoom.
+svg.on('dblclick.mapzoom', e => { if (e.target.closest && e.target.closest('g.node')) return; e.preventDefault();
+  svg.transition().duration(reduceMotion ? 0 : 300).call(zoom.scaleBy, e.shiftKey ? 1 / 1.7 : 1.7, d3.pointer(e, svg.node())); });
+document.addEventListener('keydown', e => {
+  if (!isTreeFull() || e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest('input, textarea, select, dialog, g.node, .panel'))) return;
+  const k = d3.zoomTransform(svg.node()).k, step = 90 / k;
+  const mv = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[e.key];
+  if (mv) { e.preventDefault(); svg.transition().duration(160).call(zoom.translateBy, mv[0], mv[1]); }
+  else if (e.key === '+' || e.key === '=') { e.preventDefault(); svg.transition().duration(250).call(zoom.scaleBy, 1.3); }
+  else if (e.key === '-' || e.key === '_') { e.preventDefault(); svg.transition().duration(250).call(zoom.scaleBy, 1 / 1.3); }
+});
+$('#tree-full').onclick = () => setTreeFull(!isTreeFull());
+['fullscreenchange', 'webkitfullscreenchange'].forEach(ev => document.addEventListener(ev, () => { if (!(document.fullscreenElement || document.webkitFullscreenElement) && isTreeFull()) setTreeFull(false); }));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && isTreeFull() && $('#panel').hidden && !document.querySelector('dialog[open]')) setTreeFull(false); });
 
 function onNodeActivate(id, ev) {
   const wasSelected = S.selected === id;
-  if (childIds(id).length) { if (S.expanded.has(id) && wasSelected) collapse(id); else S.expanded.add(id); }
+  if (childIds(id).length) { if (S.expanded.has(id) && wasSelected) collapse(id); else { if (S.oneBranch) keepOnly(id); S.expanded.add(id); } }
   S.selected = id; update(id); burst(id); openPanel(id);
   setTimeout(() => focusOn(id), 60);
   if (ev?.type === 'keydown') setTimeout(() => gNodes.selectAll('g.node').filter(d => d.data === id).node()?.focus(), 650);
@@ -347,7 +394,7 @@ function onNodeActivate(id, ev) {
 function collapse(id) { const st = [id]; while (st.length) { const c = st.pop(); S.expanded.delete(c); st.push(...childIds(c)); } }
 function openBranch(id) {
   if (!S.persons.has(id)) return;
-  ancestors(id).forEach(a => S.expanded.add(a)); S.expanded.add(id);
+  if (S.oneBranch) keepOnly(id); else { ancestors(id).forEach(a => S.expanded.add(a)); S.expanded.add(id); }
   S.selected = id;
   if (S.view !== 'tree') setView('tree');
   if (S.tab !== 'tree') { S.tab = 'tree'; setTabs(); }
@@ -2285,6 +2332,7 @@ function chatButton(pid, cls = 'small') {
 
 function setView(v) {
   if (v === 'admin' && !hasDesk()) v = 'tree';
+  if (v !== 'tree' && isTreeFull()) setTreeFull(false);
   S.view = v; document.body.dataset.view = v;
   document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.dataset.view === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   ['tree', 'people', 'chat', 'news', 'admin'].forEach(k => { $('#view-' + k).hidden = k !== v; });
