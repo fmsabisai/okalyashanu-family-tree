@@ -243,9 +243,9 @@ function testSetup() {
 
 // Run from the editor (Run ▶ sendTestNotification): sends one test notification to every device
 // that has notifications turned on, and logs how many were delivered.
-// Run from the editor: sends a test notification only to the devices of the account running it.
+// Run from the editor: sends a test notification only to the devices of the photo folder's owner.
 function sendTestToMe() {
-  const me = Session.getEffectiveUser().getEmail().toLowerCase();
+  const me = folder_().getOwner().getEmail().toLowerCase();   // the owner of the photo folder (you)
   const mine = ownerList_('pushTokens').filter(function (t) { return str_(t.fields, 'email') === me; });
   console.log('your devices with notifications on: ' + mine.length);
   const r = push_([me], '', '🔔 Test notification', 'Hello from the ' + appName_() + ' app. Notifications are working on this device.', APP_URL, 'test-me');
