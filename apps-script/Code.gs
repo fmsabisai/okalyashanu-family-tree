@@ -243,6 +243,14 @@ function testSetup() {
 
 // Run from the editor (Run ▶ sendTestNotification): sends one test notification to every device
 // that has notifications turned on, and logs how many were delivered.
+// Run from the editor: sends a test notification only to the devices of the account running it.
+function sendTestToMe() {
+  const me = Session.getEffectiveUser().getEmail().toLowerCase();
+  const mine = ownerList_('pushTokens').filter(function (t) { return str_(t.fields, 'email') === me; });
+  console.log('your devices with notifications on: ' + mine.length);
+  const r = push_([me], '', '🔔 Test notification', 'Hello from the ' + appName_() + ' app. Notifications are working on this device.', APP_URL, 'test-me');
+  console.log('sent: ' + r.sent);
+}
 function sendTestNotification() {
   const tokens = ownerList_('pushTokens').map(idOf_);
   console.log('devices with notifications: ' + tokens.length);
