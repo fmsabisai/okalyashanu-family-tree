@@ -190,3 +190,18 @@ function testSetup() {
     payload: JSON.stringify({ validate_only: true, message: { topic: 'setup-check', data: { t: '1' } } }) });
   console.log('FCM check: ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 200));
 }
+
+// Run from the editor (Run ▶ sendTestNotification): sends one test notification to every device
+// that has notifications turned on, and logs how many were delivered.
+function sendTestNotification() {
+  const tokens = ownerList_('pushTokens').map(idOf_);
+  console.log('devices with notifications: ' + tokens.length);
+  if (!tokens.length) return;
+  const url = 'https://fcm.googleapis.com/v1/projects/' + PROJECT + '/messages:send', h = ownerHeaders_();
+  const res = UrlFetchApp.fetchAll(tokens.map(function (t) {
+    return { url: url, method: 'post', contentType: 'application/json', headers: h, muteHttpExceptions: true,
+      payload: JSON.stringify({ message: { token: t, data: { title: '🔔 Test notification', body: 'Notifications from the ' + APP_NAME + ' are working. You can ignore this message.', link: APP_URL, tag: 'test' },
+        webpush: { headers: { Urgency: 'high', TTL: '3600' } } } }) };
+  }));
+  res.forEach(function (r) { console.log(r.getResponseCode() + ' ' + r.getContentText().slice(0, 200)); });
+}
