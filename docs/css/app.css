@@ -726,3 +726,6 @@ body.tree-full .z-btn { width: 46px; height: 46px; border-radius: 0; background:
 body.tree-full .z-btn:last-child { border-bottom: 0; }
 body.tree-full .z-btn:hover { background: var(--soft); color: var(--accent); }
 html.hc body.tree-full .z-btn, html.hc body.tree-full .t-btn { background: #fff; color: #000; border: 1px solid #000; }
+
+/* full screen shows only the tree: no buttons or search (Esc or swipe down from the top to leave) */
+body.tree-full .searchband, body.tree-full .tree-tools, body.tree-full .zoom-ctrls, body.tree-full .legend { display: none !important; }

@@ -367,7 +367,15 @@ function setTreeFull(on) {
   if (on) { const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el)?.catch?.(() => {}); }
   else if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document)?.catch?.(() => {});
   hideTip(); setTimeout(() => (S.selected && S.pos.get(S.selected) ? focusOn(S.selected) : fitAll(1)), 250);
-  if (on) toast(matchMedia('(hover: none)').matches ? 'Drag to move around the tree, pinch to zoom' : 'Drag to move around, scroll to zoom, double-click to zoom in. Esc to leave');
+  if (on) toast(matchMedia('(hover: none)').matches ? 'Drag to move, pinch to zoom. Swipe down from the top edge to leave full screen' : 'Drag to move, scroll to zoom. Press Esc to leave full screen');
+}
+// Leave full screen by swiping down from the top edge of the screen (touch screens).
+let fsSwipe = null;
+window.addEventListener('touchstart', e => { if (!isTreeFull() || e.touches.length !== 1) return; const t = e.touches[0];
+  if (t.clientY < 56) { fsSwipe = { x: t.clientX, y: t.clientY }; e.stopPropagation(); } else fsSwipe = null; }, { capture: true, passive: true });
+window.addEventListener('touchend', e => { if (!fsSwipe || !isTreeFull()) return; const t = e.changedTouches[0];
+  if (t.clientY - fsSwipe.y > 80 && Math.abs(t.clientX - fsSwipe.x) < 90) setTreeFull(false); fsSwipe = null; }, { capture: true, passive: true });
+{
 }
 // Map-style moving around: double-click empty space to zoom in there (Shift to zoom out); in full screen, arrow keys pan and + / − zoom.
 svg.on('dblclick.mapzoom', e => { if (e.target.closest && e.target.closest('g.node')) return; e.preventDefault();
