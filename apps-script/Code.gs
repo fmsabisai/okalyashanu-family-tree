@@ -248,6 +248,8 @@ function sendTestToMe() {
   const me = folder_().getOwner().getEmail().toLowerCase();   // the owner of the photo folder (you)
   const mine = ownerList_('pushTokens').filter(function (t) { return str_(t.fields, 'email') === me; });
   console.log('your devices with notifications on: ' + mine.length);
+  console.log('all devices with notifications on (any account): ' + ownerList_('pushTokens').length);
+  if (!mine.length) return;
   const r = push_([me], '', '🔔 Test notification', 'Hello from the ' + appName_() + ' app. Notifications are working on this device.', APP_URL, 'test-me');
   console.log('sent: ' + r.sent);
 }
