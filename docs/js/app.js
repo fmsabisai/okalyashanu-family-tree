@@ -6,7 +6,7 @@ import {
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   collection, doc, onSnapshot, addDoc, updateDoc, setDoc, deleteDoc, getDoc, writeBatch, serverTimestamp,
-  query, where, orderBy, limitToLast, limit, getDocs, arrayUnion, arrayRemove, deleteField
+  query, where, orderBy, limitToLast, limit, getDocs, getDocsFromCache, Timestamp, arrayUnion, arrayRemove, deleteField
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { getMessaging, getToken, deleteToken, isSupported as messagingSupported } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js';
 import { firebaseConfig, PHOTO_API } from './firebase-config.js';
@@ -788,7 +788,7 @@ function deletePerson(id) {
       <p>To record that someone has passed away, use <strong>Edit details</strong> instead.</p>`,
     onSubmit: async () => {
       const ids = [id]; const st = [...childIds(id)]; while (st.length) { const c = st.pop(); ids.push(c); st.push(...childIds(c)); }
-      for (let i = 0; i < ids.length; i += 450) { const b = writeBatch(db); ids.slice(i, i + 450).forEach(x => b.delete(doc(db, 'persons', x))); await b.commit(); }
+      for (let i = 0; i < ids.length; i += 450) { const b = writeBatch(db); ids.slice(i, i + 450).forEach(x => b.update(doc(db, 'persons', x), { deleted: true, updatedAt: serverTimestamp(), updatedBy: S.user.uid })); await b.commit(); }
       logAct('person.delete', id, ids.length > 1 ? `Deleted together with ${ids.length - 1} descendant${ids.length === 2 ? '' : 's'}` : 'Deleted', p.name);
       const parent = p.parentId; closePanel(); toast(`Deleted ${ids.length} ${ids.length === 1 ? 'person' : 'people'}`);
       if (parent) setTimeout(() => reveal(parent), 300);
@@ -863,6 +863,17 @@ async function loadFullPhoto(id) {
     S.fullPhotos.set(id, url);
     if ($('#panel').dataset.id === id) { const a = $('#p-avatar'); if (a) a.innerHTML = `<img src="${url}" alt="">`; }
   } catch (e) { console.warn('photo', e.message); }
+}
+
+/* ----- activity log: read only when the admin opens it (200 entries, more on request) ----- */
+async function loadActivity(force) {
+  if (!can('activity') || (!force && Date.now() - (S.actAt || 0) < 120000)) return;
+  S.actAt = Date.now(); S.actLim ||= 200;
+  try {
+    const snap = await getDocs(query(collection(db, 'activity'), orderBy('at', 'desc'), limit(S.actLim)));
+    S.activity = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (S.view === 'admin' && S.adminTab === 'activity' && document.activeElement?.id !== 'act-q') renderAdmin();
+  } catch (e) { console.warn('activity', e.code || e); }
 }
 
 /* ================= admin roles: full admin access or selected services ================= */
@@ -1536,7 +1547,8 @@ function renderAdmin() {
   } else if (S.adminTab === 'team') {
     h += teamHTML();
   } else if (S.adminTab === 'activity') {
-    h += adminActivityHTML();
+    h += adminActivityHTML() + (S.activity.length >= (S.actLim || 200) ? `<div class="row" style="justify-content:center;margin-top:12px"><button class="btn ghost small" data-actmore="1">Load older entries</button></div>` : '');
+    loadActivity();
   } else if (S.adminTab === 'elders') {
     h += eldersAdminHTML();
   } else {
@@ -1556,6 +1568,7 @@ $('#admin-body').addEventListener('click', async e => {
   const d = t.dataset;
   try {
     if (d.tab) { S.adminTab = d.tab; renderAdmin(); return; }
+    if (d.actmore) { S.actLim = (S.actLim || 200) + 200; loadActivity(true); return; }
     if (d.view) { if (S.persons.has(d.view)) reveal(d.view); return; }
     if (d.actof) { showAccountActivity(d.actof); return; }
     if (d.rrok) { grantRole(d.rrok, S.roleReqs.find(y => y.email === d.rrok) || {}); return; }
@@ -2512,7 +2525,7 @@ function startRoleFeeds() {
     roleUnsubs.push(onSnapshot(collection(db, 'reports'), s => { S.reports = s.docs.map(d => ({ id: d.id, ...d.data() })); rerenderViews(); }, err));
   }
   if (can('activity')) {
-    roleUnsubs.push(onSnapshot(query(collection(db, 'activity'), orderBy('at', 'desc'), limit(1000)), s => { S.activity = s.docs.map(d => ({ id: d.id, ...d.data() })); if (S.adminTab === 'activity' && document.activeElement?.id !== 'act-q') rerenderViews(); }, err));
+    S.actAt = 0;   // the activity log is loaded when its tab is opened (see loadActivity)
   }
   if (S.isOverall) {
     roleUnsubs.push(onSnapshot(collection(db, 'roleRequests'), s => { S.roleReqs = s.docs.map(d => ({ email: d.id, ...d.data() })); rerenderViews(); updateBadges(); }, err));
@@ -2761,9 +2774,49 @@ function renderNotice() {
 $('#global-notice').addEventListener('click', e => { const b = e.target.closest('[data-nclose]'); if (!b) return; localStorage.setItem('ft-notice-seen', b.dataset.nclose); renderNotice(); });
 
 /* ================= people feed ================= */
-onSnapshot(collection(db, 'persons'), snap => {
+/* ----- family members: read everyone once (and again every few days), then only what changed -----
+   Reading all people on every visit used up the free daily database allowance. Each device now keeps its
+   copy and asks only for people added or changed since (every change sets updatedAt). Removing a person
+   marks them deleted:true instead of erasing the record, so other devices learn about it as a change too. */
+const PSYNC_KEY = 'ft-psync-v1', PSYNC_FULL_EVERY = 4 * 864e5;
+const pdocs = new Map();
+let psyncUnsub = null;
+const tsMs = v => (v && v.toMillis) ? v.toMillis() : (v && v.seconds ? v.seconds * 1000 : 0);
+function applyPersons() { const live = new Map(); for (const [id, d] of pdocs) if (!d.deleted) live.set(id, d); personsChanged(live); }
+function savePsync(full) {
+  let st = {}; try { st = JSON.parse(localStorage.getItem(PSYNC_KEY) || '{}'); } catch {}
+  try { localStorage.setItem(PSYNC_KEY, JSON.stringify({ full: full ? Date.now() : (st.full || 0), count: pdocs.size })); } catch {}
+}
+function listenPersonChanges() {
+  let since = 0; for (const d of pdocs.values()) since = Math.max(since, tsMs(d.updatedAt), tsMs(d.createdAt));
+  if (psyncUnsub) psyncUnsub();
+  psyncUnsub = onSnapshot(query(collection(db, 'persons'), where('updatedAt', '>', Timestamp.fromMillis(Math.max(0, since - 10 * 60000)))), snap => {
+    let changed = false;
+    snap.docChanges().forEach(c => { changed = true; if (c.type === 'removed') pdocs.delete(c.doc.id); else pdocs.set(c.doc.id, c.doc.data({ serverTimestamps: 'estimate' })); });
+    if (changed || S.firstRender) { applyPersons(); savePsync(false); }
+  }, e => console.warn('persons changes', e.code || e));
+}
+async function fullPersonsRead() {
+  const snap = await getDocs(collection(db, 'persons'));
+  pdocs.clear(); snap.forEach(d => pdocs.set(d.id, d.data())); applyPersons(); savePsync(true);
+}
+async function syncPersons() {
+  let st = {}; try { st = JSON.parse(localStorage.getItem(PSYNC_KEY) || '{}'); } catch {}
+  let cached = null; try { cached = await getDocsFromCache(collection(db, 'persons')); } catch {}
+  const usable = cached && cached.size && st.count && cached.size >= st.count && Date.now() - (st.full || 0) < PSYNC_FULL_EVERY;
+  try {
+    if (usable) { cached.forEach(d => pdocs.set(d.id, d.data())); applyPersons(); }
+    else await fullPersonsRead();
+  } catch (err) {
+    if (cached && cached.size) { cached.forEach(d => pdocs.set(d.id, d.data())); applyPersons(); }   // offline: show the saved copy
+    else { console.error(err); hideSplash(); toast('Could not load the family tree. Check your connection and refresh.', true); return; }
+  }
+  listenPersonChanges();
+}
+syncPersons();
+function personsChanged(live) {
   S.persons.clear(); S.kids.clear();
-  snap.forEach(d => S.persons.set(d.id, { id: d.id, ...d.data() }));
+  live.forEach((d, id) => S.persons.set(id, { id, ...d }));
   let root = null;
   for (const p of S.persons.values()) {
     if (!p.parentId || !S.persons.has(p.parentId)) { if (!root || p.id === 'root') root = p.id; continue; }
@@ -2793,7 +2846,7 @@ onSnapshot(collection(db, 'persons'), snap => {
     if (S.tab === 'list') renderOutline();
     if (S.view === 'admin') renderAdmin();
   }
-}, err => { console.error(err); hideSplash(); toast('Could not load the family tree. Check your connection and refresh.', true); });
+}
 
 applySettings(false);
 renderAccount(); renderBanner();

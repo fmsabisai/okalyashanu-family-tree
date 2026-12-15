@@ -34,16 +34,18 @@ service cloud.firestore {
     // ---------- family members ----------
     match /persons/{pid} {
       allow read: if true;
+      // Removing a person marks them deleted:true (so every device learns about it as a change); admin only.
+      function sameDeleted() { return request.resource.data.get('deleted', false) == resource.data.get('deleted', false); }
       // Members add children only under a node they manage.
       allow create: if isEditor() || can('requests') || (
             manages(request.resource.data.parentId)
          && request.resource.data.keys().hasOnly(['name','note','married','spouse','parentId','order','createdAt','createdBy','updatedAt','updatedBy'])
          && validPerson(request.resource.data));
       // Members edit only the children of a node they manage (name + note). Deceased details: admin only.
-      allow update: if isEditor() || (
+      allow update: if (sameDeleted() || isAdmin()) && (isEditor() || (
             (manages(resource.data.parentId) || manages(pid))
          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','note','married','spouse','updatedAt','updatedBy'])
-         && validPerson(request.resource.data));
+         && validPerson(request.resource.data)));
       allow delete: if isAdmin();
     }
 
