@@ -146,6 +146,7 @@ function notify_(user, req) {
   if (kind === 'claim' && mine) {
     to = admins_(); title = 'New request to join';
     body = (str_(f, 'displayName') || 'A relative') + (str_(f, 'personName') ? ' says “this is me”: ' + str_(f, 'personName') + '.'
+      : str_(f, 'parentName') ? ' asks to be added to the tree as a child of ' + str_(f, 'parentName') + '.'
       : ' asks for access' + (str_(f, 'motherName') ? ' (mother: ' + str_(f, 'motherName') + ')' : '') + '.') + ' Please verify.';
   } else if (kind === 'help' && mine) {
     to = admins_(); title = 'New offer to help';

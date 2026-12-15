@@ -616,3 +616,13 @@ dialog { max-height: calc(100svh - 20px - var(--sat) - var(--sab)); max-width: c
 .global-notice > span { flex: 1; }
 .global-notice > .ico { flex: none; margin-top: 3px; }
 .splash-custom { width: 132px; height: 132px; border-radius: 28px; object-fit: cover; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+
+/* join-the-tree form: picked parent, children pills */
+.jpick { display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--gold-soft); }
+.jpills { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.jpill { display: inline-flex; align-items: center; gap: 4px; padding: 4px 4px 4px 12px; border-radius: 999px; background: var(--gold-soft); border: 1px solid var(--line); font-size: .92rem; font-weight: 600; }
+.jpills .jpill:not(:has(.jx)) { padding-right: 12px; }
+.jx { border: 0; background: transparent; width: 28px; height: 28px; border-radius: 50%; font-size: 1.15rem; line-height: 1; cursor: pointer; color: inherit; }
+.jx:hover, .jx:focus-visible { background: rgba(0,0,0,.08); }
+.jrow { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+.jrow input:not([type=checkbox]) { flex: 1; min-width: 0; }

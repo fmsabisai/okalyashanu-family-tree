@@ -772,6 +772,125 @@ async function loadFullPhoto(id) {
 }
 
 /* ================= claims / help / news ================= */
+// Lineage of a person in the tree: "Root › … › Name".
+function lineageOf(id) { const out = []; for (let p = P(id), n = 0; p && n < 40; p = P(p.parentId), n++) out.unshift(p.name); return out.join(' › '); }
+// A search box that picks one person from the tree (a mother or father). Returns helpers.
+function personPicker(pre, initId = '', initText = '') {
+  let chosen = P(initId) ? initId : '';
+  const html = `<div class="field"><label for="${pre}-q">Your mother or father</label>
+      <input id="${pre}-q" type="search" autocomplete="off" placeholder="Start typing their name" value="${esc(chosen ? '' : initText)}" ${chosen ? 'hidden' : ''}>
+      <div class="pick-results" id="${pre}-res"></div><div id="${pre}-sel"></div>
+      <p class="help" id="${pre}-help">Choose them from the list. If they are not in the tree, type their full name.</p></div>`;
+  const sel = () => {
+    const box = $(`#${pre}-sel`), q = $(`#${pre}-q`);
+    if (!chosen) { box.innerHTML = ''; q.hidden = false; return; }
+    box.innerHTML = `<div class="jpick"><span><strong>${esc(P(chosen).name)}</strong><br><span class="help">${esc(lineageOf(chosen))}</span></span>
+      <button type="button" class="jx" aria-label="Choose someone else">×</button></div>`;
+    q.hidden = true; $(`#${pre}-res`).innerHTML = '';
+    box.querySelector('.jx').onclick = () => { chosen = ''; sel(); q.value = ''; q.focus(); };
+  };
+  const bind = () => {
+    const q = $(`#${pre}-q`), res = $(`#${pre}-res`);
+    q.oninput = () => {
+      const words = q.value.trim().toLowerCase().split(/\s+/).filter(w => w.length > 1); if (!words.length) { res.innerHTML = ''; return; }
+      const hits = [...S.persons.values()].map(p => [p, words.filter(w => p.name.toLowerCase().includes(w)).length]).filter(a => a[1])
+        .sort((a, b) => b[1] - a[1]).slice(0, 10).map(a => a[0]);
+      res.innerHTML = hits.map(p => `<button type="button" data-pick="${p.id}">${dotHTML(p.id)}<span><strong>${p.deceased ? '† ' : ''}${esc(p.name)}</strong><br>
+        <span class="help">${P(p.parentId) ? 'Child of ' + esc(P(p.parentId).name) : 'Family root'}</span></span></button>`).join('')
+        || '<p class="empty-note">Not in the tree. Keep typing their full name; the admin will place them.</p>';
+    };
+    q.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); res.querySelector('[data-pick]')?.click(); } };
+    res.onclick = e => { const b = e.target.closest('[data-pick]'); if (b) { chosen = b.dataset.pick; sel(); } };
+    sel();
+  };
+  return { html, bind, get: () => ({ id: chosen, text: chosen ? P(chosen).name : clean($(`#${pre}-q`).value).slice(0, 80) }) };
+}
+// A list of names typed one at a time; each becomes a pill with ×. Enter, Tab or "Next child" adds one.
+function namePills(pre, init = []) {
+  const list = [...init];
+  const html = `<div class="field"><label for="${pre}-in">Your children</label>
+      <div class="jpills" id="${pre}-pills"></div>
+      <div class="jrow"><input id="${pre}-in" autocomplete="off" maxlength="80" placeholder="A child’s full name"><button type="button" class="btn small" id="${pre}-next"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Next child</button></div>
+      <p class="help">After each name press Enter, Tab or “Next child”. Tap × to remove a name. Leave empty if you have no children.</p></div>`;
+  const draw = () => { $(`#${pre}-pills`).innerHTML = list.map((n, i) => `<span class="jpill">${esc(n)}<button type="button" class="jx" data-rm="${i}" aria-label="Remove ${esc(n)}">×</button></span>`).join(''); };
+  const add = () => { const inp = $(`#${pre}-in`), n = clean(inp.value).slice(0, 80); if (n && list.length < 30 && !list.includes(n)) list.push(n); inp.value = ''; draw(); inp.focus(); };
+  const bind = () => {
+    const inp = $(`#${pre}-in`);
+    inp.onkeydown = e => { if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey && inp.value.trim())) { e.preventDefault(); add(); } };
+    $(`#${pre}-next`).onclick = add;
+    $(`#${pre}-pills`).onclick = e => { const b = e.target.closest('[data-rm]'); if (b) { list.splice(+b.dataset.rm, 1); draw(); } };
+    draw();
+  };
+  return { html, bind, get: () => { add(); return [...list]; } };
+}
+// "I am not in the tree yet": full name, parent (from the tree or typed), lineage, children; review, then send.
+function joinTree(st = {}) {
+  if (!S.user) return signIn();
+  const pp = personPicker('jt', st.parentId, st.parentName), kids = namePills('jk', st.children || []);
+  formDialog({ title: 'Ask to be added to the family tree', ok: 'Review and send', okClass: 'accent',
+    html: `<p class="lead">Tell the admin who you are and where you belong. The admin adds you (and your children) to the tree and accepts you.</p>
+      <div class="field"><label for="jt-name">Your full name</label><input id="jt-name" maxlength="80" autocomplete="name" value="${esc(st.name || '')}"></div>
+      ${pp.html}
+      <div class="field"><label for="jt-lin">Your lineage (if you know it)</label><textarea id="jt-lin" rows="2" maxlength="1000" placeholder="e.g. My father Petrus is the son of Johannes, son of Shikongo…">${esc(st.lineage || '')}</textarea>
+        <p class="help">Who your mother or father descends from, as far back as you know. Most helpful if they are not in the tree.</p></div>
+      ${kids.html}`,
+    onOpen: () => { pp.bind(); kids.bind(); },
+    onSubmit: async () => {
+      const name = clean($('#jt-name').value).slice(0, 80), par = pp.get(), children = kids.get(), lineage = String($('#jt-lin').value || '').trim().slice(0, 1000);
+      if (!name) { toast('Please type your full name', true); return false; }
+      if (!par.id && !par.text) { toast('Please give your mother or father', true); return false; }
+      const next = { name, parentId: par.id, parentName: par.text, lineage, children };
+      setTimeout(() => joinReview(next), 0); return false;
+    } });
+}
+function joinReview(st) {
+  formDialog({ title: 'Please check before sending', ok: 'Confirm and send', okClass: 'success',
+    html: `<div class="admin-item"><div class="who">${esc(st.name)}</div>
+        <div class="what">Child of <strong>${esc(st.parentName)}</strong>${st.parentId ? '' : ' (not in the tree yet)'}</div>
+        ${st.parentId ? `<div class="what">${esc(lineageOf(st.parentId))} › <strong>${esc(st.name)}</strong></div>` : ''}
+        ${st.lineage ? `<p class="msg"><strong>Lineage:</strong> ${esc(st.lineage)}</p>` : ''}
+        <div class="what" style="margin-top:.4rem">${st.children.length ? `Children (${st.children.length}):` : 'No children listed'}</div>
+        <div class="jpills">${st.children.map(c => `<span class="jpill">${esc(c)}</span>`).join('')}</div></div>
+      <button type="button" class="btn ghost small" id="jr-edit"><svg class="ico" aria-hidden="true"><use href="#i-edit"/></svg>Change something</button>`,
+    onOpen: () => { $('#jr-edit').onclick = () => joinTree(st); },
+    onSubmit: async () => {
+      const data = { personId: '', personName: '', displayName: st.name, joinNew: true, parentId: st.parentId || '', parentName: st.parentName, lineage: st.lineage, children: st.children, message: '', createdAt: serverTimestamp() };
+      await setDoc(doc(db, 'claims', S.email), data);
+      S.myClaim = data; notifyServer('claim', S.email);
+      logAct('claim.request', st.parentId || '', `Asked to be added as a child of ${st.parentName}${st.children.length ? ` with ${st.children.length} child${st.children.length === 1 ? '' : 'ren'}` : ''}`, st.name);
+      renderBanner(); setTimeout(() => accessRequested(st.name), 300);
+    } });
+}
+// Admin: create the person (and their children) under the right parent, link the account, verify.
+function addJoin(x) {
+  const pp = personPicker('aj', x.parentId, x.parentName);
+  formDialog({ title: `Add ${x.displayName || 'this relative'} to the tree`, ok: 'Add and verify', okClass: 'success',
+    html: `${x.lineage ? `<p class="msg"><strong>Their lineage:</strong> ${esc(x.lineage)}</p>` : ''}
+      <div class="field"><label for="aj-name">Full name</label><input id="aj-name" maxlength="80" value="${esc(x.displayName || '')}"></div>
+      ${pp.html.replace('Your mother or father', 'Their mother or father (the new person goes under this person)')}
+      ${(x.children || []).length ? `<div class="field"><label>Their children (added under them)</label>${x.children.map((c, i) => `<div class="jrow"><input type="checkbox" id="aj-c${i}" checked aria-label="Add this child"><input class="aj-cn" data-i="${i}" maxlength="80" value="${esc(c)}" aria-label="Child ${i + 1} name"></div>`).join('')}
+        <p class="help">Untick a child who is already in the tree or should not be added.</p></div>` : ''}`,
+    onOpen: () => pp.bind(),
+    onSubmit: async () => {
+      const name = clean($('#aj-name').value).slice(0, 80), par = pp.get();
+      if (!name) { toast('Please type the name', true); return false; }
+      if (!par.id) { toast('Please choose the mother or father from the tree. If they are missing, add them first.', true); return false; }
+      const kids = [...document.querySelectorAll('.aj-cn')].filter(i => $(`#aj-c${i.dataset.i}`).checked).map(i => clean(i.value).slice(0, 80)).filter(Boolean);
+      const b = writeBatch(db), me = doc(collection(db, 'persons')), stamp = { createdAt: serverTimestamp(), createdBy: S.user.uid, updatedAt: serverTimestamp(), updatedBy: S.user.uid };
+      const order = Math.max(-1, ...childIds(par.id).map(k => P(k).order ?? 0)) + 1;
+      b.set(me, { name, parentId: par.id, order, ...stamp });
+      const kidRefs = kids.map((k, i) => { const r = doc(collection(db, 'persons')); b.set(r, { name: k, parentId: me.id, order: i, ...stamp }); return r; });
+      b.set(doc(db, 'owners', x.email), { personId: me.id, personName: name, displayName: x.displayName || name, email: x.email, assignedAt: serverTimestamp() }, { merge: true });
+      b.delete(doc(db, 'claims', x.email));
+      await b.commit();
+      notifyServer('approved', x.email);
+      logAct('person.add', me.id, `Added as a child of ${P(par.id).name} (joined the tree${kids.length ? ` with ${kids.length} child${kids.length === 1 ? '' : 'ren'}` : ''})`, name);
+      kidRefs.forEach((r, i) => logAct('person.add', r.id, `Added as a child of ${name}`, kids[i]));
+      logAct('claim.approve', me.id, `Verified ${x.displayName || ''} (${idLabel(x.email)})`, name);
+      toast(`${name} was added under ${P(par.id).name}${kids.length ? ` with ${kids.length} child${kids.length === 1 ? '' : 'ren'}` : ''} and verified`);
+      setTimeout(() => reveal(me.id), 900);
+    } });
+}
 // Admin: a request without a picked name (no-Google sign-up). Search the tree, pick the person, verify.
 function matchClaim(x) {
   let chosen = null;
@@ -822,16 +941,18 @@ function findMyself() {
     title: 'Find yourself in the family tree', ok: 'Send to admin', okClass: 'accent',
     html: `<p>Search for <strong>your own name</strong>. The admin will verify you, then you can add and edit your children.</p>
       <div class="field"><label for="me-q">Your name</label><input id="me-q" type="search" autocomplete="off" placeholder="Type at least 2 letters"></div>
-      <div class="pick-results" id="me-res"></div>`,
+      <div class="pick-results" id="me-res"></div>
+      <button type="button" class="btn ghost" id="me-join" style="width:100%;min-height:46px;margin:4px 0 10px"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>I am not in the tree yet</button>`,
     fields: [{ name: 'message', label: 'Message to the admin (optional)', type: 'textarea', help: 'e.g. your parents’ names, to help the admin confirm' }],
     onOpen: () => {
       const q = $('#me-q'), res = $('#me-res');
+      $('#me-join').onclick = () => joinTree({ name: S.user?.displayName || '' });
       q.oninput = () => {
         const t = q.value.trim().toLowerCase(); if (t.length < 2) { res.innerHTML = ''; return; }
         const hits = [...S.persons.values()].filter(p => !p.deceased && p.name.toLowerCase().includes(t)).slice(0, 12);
         res.innerHTML = hits.length ? hits.map(p => `<button type="button" data-pick="${p.id}" aria-pressed="${chosen === p.id}">${dotHTML(p.id)}
           <span><strong>${esc(p.name)}</strong><br><span class="help">${P(p.parentId) ? 'Child of ' + esc(P(p.parentId).name) : 'Family root'}</span></span></button>`).join('')
-          : '<p class="empty-note">No match. Ask a family member or the admin to add you first.</p>';
+          : '<p class="empty-note">No match. If you are not in the tree yet, tap “I am not in the tree yet” below.</p>';
       };
       res.onclick = e => { const b = e.target.closest('[data-pick]'); if (!b) return; chosen = b.dataset.pick;
         res.querySelectorAll('[data-pick]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); };
@@ -1069,13 +1190,21 @@ function renderAdmin() {
   if (S.adminTab === 'requests') {
     h += `<h2 class="section-title">“This is me” requests</h2><div class="admin-list">${S.claims.length ? S.claims.map(x => `
       <div class="admin-item new"><div class="who">${esc(x.displayName || x.email)} <span class="what">${esc(idLabel(x.email))}</span></div>
+        ${x.joinNew ? `<div class="what"><strong>Not in the tree yet</strong>: asks to be added as a child of <strong>${esc(x.parentName || '?')}</strong>${x.parentId && P(x.parentId) ? '' : ' (parent not in the tree)'}</div>
+        ${x.parentId && P(x.parentId) ? `<div class="what">${esc(lineageOf(x.parentId))} › <strong>${esc(x.displayName || '')}</strong></div>` : ''}
+        ${x.lineage ? `<p class="msg"><strong>Lineage:</strong> ${esc(x.lineage)}</p>` : ''}
+        ${(x.children || []).length ? `<div class="what">Children:</div><div class="jpills">${x.children.map(c => `<span class="jpill">${esc(c)}</span>`).join('')}</div>` : ''}
+        <div class="row"><button class="btn small success" data-addjoin="${esc(x.email)}"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Add to the tree and verify</button>
+          <button class="btn small ghost" data-matchjoin="${esc(x.email)}">Already in the tree</button>
+          ${x.parentId && P(x.parentId) ? `<button class="btn small ghost" data-view="${esc(x.parentId)}">View parent</button>` : ''}
+          <button class="btn small danger" data-reject="${esc(x.email)}">Reject</button></div></div>` : `
         <div class="what">${x.personId ? `Says they are <strong>${esc(x.personName)}</strong>${P(x.personId) && P(P(x.personId).parentId) ? ` (child of ${esc(P(P(x.personId).parentId).name)})` : ''}` : '<strong>Not matched to the tree yet</strong>: pick the right person when you verify'}</div>
         ${x.motherName ? `<div class="what">Mother: <strong>${esc(x.motherName)}</strong></div>` : ''}
         ${x.descendants ? `<p class="msg"><strong>Children / grandchildren:</strong> ${esc(x.descendants)}</p>` : ''}
         ${x.message ? `<p class="msg">${esc(x.message)}</p>` : ''}
         <div class="row"><button class="btn small success" data-approve="${esc(x.email)}"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Verify</button>
           ${x.personId ? `<button class="btn small ghost" data-view="${esc(x.personId)}">View in tree</button>` : ''}
-          <button class="btn small danger" data-reject="${esc(x.email)}">Reject</button></div></div>`).join('') : '<p class="empty-note">No pending requests.</p>'}</div>
+          <button class="btn small danger" data-reject="${esc(x.email)}">Reject</button></div></div>`}`).join('') : '<p class="empty-note">No pending requests.</p>'}</div>
       <h2 class="section-title" style="margin-top:1.6rem">Offers to help others</h2><div class="admin-list">${S.helpReqs.length ? S.helpReqs.map(x => `
       <div class="admin-item new"><div class="who">${esc(x.helperName || x.helperEmail)} <span class="what">${esc(idLabel(x.helperEmail))}${P(x.helperPersonId) ? ' · ' + esc(P(x.helperPersonId).name) : ''}</span></div>
         <div class="what">Wants to help <strong>${esc(x.personName)}</strong> add and edit their children</div>
@@ -1121,6 +1250,8 @@ $('#admin-body').addEventListener('click', async e => {
     if (d.tab) { S.adminTab = d.tab; renderAdmin(); return; }
     if (d.view) { if (S.persons.has(d.view)) reveal(d.view); return; }
     if (d.actof) { showAccountActivity(d.actof); return; }
+    if (d.addjoin) { addJoin(S.claims.find(y => y.email === d.addjoin)); return; }
+    if (d.matchjoin) { matchClaim(S.claims.find(y => y.email === d.matchjoin)); return; }
     if (d.iconpick) { $('#set-icon-file').click(); return; }
     t.disabled = true;
     if (d.setname) { await saveAppName(); return; }
@@ -1918,7 +2049,7 @@ function renderBanner() {
   let h = '';
   if (!S.user) h = `<span>Are you part of the <strong>Okalyashanu family</strong>? Sign in (with Google, or without if you have no Google account), then find your own name to add your children and their photos.</span><button class="btn primary small" data-b="signin">Sign in</button>`;
   else if (!S.isAdmin && !S.myPersonId && S.ownerReady) {
-    h = S.myClaim ? `<span>Thank you! Your request${S.myClaim.personName ? ` to be verified as <strong>${esc(S.myClaim.personName)}</strong>` : ' for access'} is waiting for the admin.${pushOn() ? ' You will get a notification when you are accepted.' : ''}</span>${pushOn() ? '' : '<button class="btn accent small" data-b="pushme">Notify me</button>'}${S.myClaim.personId ? '' : '<button class="btn ghost small" data-b="findme">Find my name</button>'}`
+    h = S.myClaim ? `<span>Thank you! Your request${S.myClaim.personName ? ` to be verified as <strong>${esc(S.myClaim.personName)}</strong>` : S.myClaim.joinNew ? ' to be added to the family tree' : ' for access'} is waiting for the admin.${pushOn() ? ' You will get a notification when you are accepted.' : ''}</span>${pushOn() ? '' : '<button class="btn accent small" data-b="pushme">Notify me</button>'}${S.myClaim.personId || S.myClaim.joinNew ? '' : '<button class="btn ghost small" data-b="findme">Find my name</button>'}`
       : `<span>Welcome, <strong>${esc(S.user.displayName?.split(' ')[0] || 'family member')}</strong>! Please show us who you are: find <strong>your own name</strong> in the tree.</span><button class="btn accent small" data-b="findme">Find myself</button>`;
   }
   else if (S.myPersonId && S.ownerReady && roleKey && !S.profiles.has(S.myPersonId) && !sessionStorage.getItem('ft-prof-later'))
@@ -1940,28 +2071,21 @@ function signIn() {
       <div class="field check" style="margin-top:16px"><input id="f-nogoogle" name="nogoogle" type="checkbox"><label for="f-nogoogle">I do not have a Google account</label></div>
       <div id="nog-wrap" hidden>
         ${field({ name: 'devname', label: 'Your full name', max: 80, help: 'As it appears (or should appear) in the family tree' })}
-        ${field({ name: 'devmother', label: 'Your mother’s full name', max: 80, help: 'So the admin can place you in the family' })}
-        ${field({ name: 'devdesc', label: 'Or: your children or grandchildren', type: 'textarea', rows: 2, max: 500, help: 'If you are an elder, list some of your descendants instead' })}
-        <p class="lead" style="font-size:.85rem">Your details go to the admin, who confirms who you are. You will get a notification when you are accepted. After that, this phone or computer opens the app straight away, with no password. On another device you simply request access again.</p>
+        <p class="lead" style="font-size:.85rem">Next you find your name in the tree, or, if you are not in it yet, tell us who your mother or father is and list your children. The admin checks it and accepts you, and you get a notification. After that, this phone or computer opens the app straight away, with no password. On another device you simply request access again.</p>
       </div>`,
     onOpen: () => {
       $('#dlg-google').onclick = () => { $('#dialog').close(); signInGoogle(); };
       const cb = $('#f-nogoogle'); cb.onchange = () => { $('#nog-wrap').hidden = !cb.checked; $('#dialog-ok').hidden = !cb.checked; if (cb.checked) $('#f-devname').focus(); };
     },
     onSubmit: async v => {
-      const name = clean(v.devname), mother = clean(v.devmother || '').slice(0, 80), desc = (v.devdesc || '').trim().slice(0, 500);
+      const name = clean(v.devname).slice(0, 80);
       if (!name) { toast('Please type your full name', true); return false; }
-      if (!mother && !desc) { toast('Please give your mother’s name, or some of your children or grandchildren', true); return false; }
       try {
         onboardShown = true;
         const cred = await signInAnonymously(auth);
         await updateProfile(cred.user, { displayName: name });
-        const em = 'device:' + cred.user.uid;
-        S.myClaim = { personId: '', personName: '', displayName: name, motherName: mother, descendants: desc };
-        await setDoc(doc(db, 'claims', em), { personId: '', personName: '', displayName: name, motherName: mother, descendants: desc, message: '', createdAt: serverTimestamp() });
-        notifyServer('claim', em); logAct('claim.request', '', `Asked for access (mother: ${mother || '-'})`);
         renderAccount(); renderBanner();
-        setTimeout(() => accessRequested(name), 300);
+        setTimeout(findMyself, 400);
       } catch (e) {
         if (e.code === 'auth/operation-not-allowed' || e.code === 'auth/admin-restricted-operation') { toast('Sign-in without Google is not switched on yet. Please ask the family admin.', true); return false; }
         throw e;
@@ -1974,10 +2098,9 @@ function accessRequested(name) {
     html: `<p>Thank you, <strong>${esc(name.split(' ')[0])}</strong>! The admin will check your details and accept you.</p>
       <p>Turn on notifications so this phone tells you as soon as you are accepted.</p>
       <button type="button" class="btn accent" id="dlg-push" style="width:100%;min-height:46px;margin:6px 0"><svg class="ico" aria-hidden="true"><use href="#i-ring"/></svg>Notify me when I am accepted</button>
-      <button type="button" class="btn ghost" id="dlg-find" style="width:100%;min-height:46px;margin:6px 0"><svg class="ico" aria-hidden="true"><use href="#i-me"/></svg>I can see my name in the tree</button>`,
+`,
     onOpen: () => {
       $('#dlg-push').onclick = async () => { await enablePush(); if (pushOn()) { $('#dlg-push').disabled = true; $('#dlg-push').lastChild.textContent = 'Notifications are on'; } };
-      $('#dlg-find').onclick = () => { $('#dialog').close(); findMyself(); };
     }, onSubmit: async () => {} });
 }
 async function signInGoogle() {
