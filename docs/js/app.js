@@ -772,6 +772,36 @@ async function loadFullPhoto(id) {
 }
 
 /* ================= claims / help / news ================= */
+// Admin: a request without a picked name (no-Google sign-up). Search the tree, pick the person, verify.
+function matchClaim(x) {
+  let chosen = null;
+  formDialog({ title: `Verify ${x.displayName || 'this relative'}`, ok: 'Verify', okClass: 'success',
+    html: `<p>${esc(x.displayName || '')}${x.motherName ? `, mother <strong>${esc(x.motherName)}</strong>` : ''}.${x.descendants ? ` Children / grandchildren: ${esc(x.descendants)}.` : ''}</p>
+      <p class="help">Find this person in the tree. If they are not in it yet, close this, add them under their mother or father first, then verify.</p>
+      <div class="field"><label for="mc-q">Name in the tree</label><input id="mc-q" type="search" autocomplete="off" value="${esc(x.displayName || '')}"></div>
+      <div class="pick-results" id="mc-res"></div>`,
+    onOpen: () => {
+      const q = $('#mc-q'), res = $('#mc-res');
+      q.oninput = () => {
+        const words = q.value.trim().toLowerCase().split(/\s+/).filter(w => w.length > 1);
+        const hits = [...S.persons.values()].filter(p => !p.deceased && words.some(w => p.name.toLowerCase().includes(w)))
+          .map(p => [p, words.filter(w => p.name.toLowerCase().includes(w)).length]).sort((a, b) => b[1] - a[1]).slice(0, 12).map(a => a[0]);
+        res.innerHTML = hits.length ? hits.map(p => `<button type="button" data-pick="${p.id}" aria-pressed="${chosen === p.id}">${dotHTML(p.id)}
+          <span><strong>${esc(p.name)}</strong><br><span class="help">${P(p.parentId) ? 'Child of ' + esc(P(p.parentId).name) : 'Family root'}</span></span></button>`).join('')
+          : '<p class="empty-note">No match.</p>';
+      };
+      res.onclick = e => { const b = e.target.closest('[data-pick]'); if (!b) return; chosen = b.dataset.pick;
+        res.querySelectorAll('[data-pick]').forEach(y => y.setAttribute('aria-pressed', String(y === b))); };
+      q.oninput();
+    },
+    onSubmit: async () => {
+      if (!chosen) { toast('Please pick the person in the tree', true); return false; }
+      const p = P(chosen);
+      await setDoc(doc(db, 'owners', x.email), { personId: chosen, personName: p.name, displayName: x.displayName || '', email: x.email, assignedAt: serverTimestamp() }, { merge: true });
+      await deleteDoc(doc(db, 'claims', x.email)); notifyServer('approved', x.email);
+      toast(`${x.displayName || 'The relative'} is now verified as ${p.name}`); logAct('claim.approve', chosen, `Verified ${x.displayName || ''} (${idLabel(x.email)})`, p.name);
+    } });
+}
 function claimPerson(id) {
   const p = P(id);
   formDialog({
@@ -779,7 +809,7 @@ function claimPerson(id) {
     html: `<p>The family admin will verify that your Google account (<strong>${esc(S.user.email)}</strong>) belongs to <strong>${esc(p.name)}</strong>. After that you can add and edit your children and their photos.</p>`,
     fields: [{ name: 'message', label: 'Message to the admin (optional)', type: 'textarea', help: 'e.g. your parents’ names, to help the admin confirm' }],
     onSubmit: async v => {
-      await setDoc(doc(db, 'claims', S.email), { personId: id, personName: p.name, displayName: S.user.displayName || '', message: (v.message || '').trim().slice(0, 500), createdAt: serverTimestamp() }); notifyServer('claim', S.email);
+      await setDoc(doc(db, 'claims', S.email), { personId: id, personName: p.name, displayName: S.user.displayName || '', message: (v.message || '').trim().slice(0, 500), createdAt: serverTimestamp() }, { merge: true }); notifyServer('claim', S.email);
       S.myClaim = { personId: id, personName: p.name }; logAct('claim.request', id, 'Said: this is me');
       toast('Thank you! Your request was sent to the admin'); renderBanner(); openPanel(id);
     }
@@ -808,7 +838,7 @@ function findMyself() {
     },
     onSubmit: async v => {
       if (!chosen) { toast('Please select your name from the list', true); return false; }
-      await setDoc(doc(db, 'claims', S.email), { personId: chosen, personName: P(chosen).name, displayName: S.user.displayName || '', message: (v.message || '').trim().slice(0, 500), createdAt: serverTimestamp() }); notifyServer('claim', S.email);
+      await setDoc(doc(db, 'claims', S.email), { personId: chosen, personName: P(chosen).name, displayName: S.user.displayName || '', message: (v.message || '').trim().slice(0, 500), createdAt: serverTimestamp() }, { merge: true }); notifyServer('claim', S.email);
       S.myClaim = { personId: chosen, personName: P(chosen).name }; logAct('claim.request', chosen, 'Said: this is me');
       toast('Thank you! The admin will verify you soon'); renderBanner(); reveal(chosen);
     }
@@ -1039,10 +1069,12 @@ function renderAdmin() {
   if (S.adminTab === 'requests') {
     h += `<h2 class="section-title">“This is me” requests</h2><div class="admin-list">${S.claims.length ? S.claims.map(x => `
       <div class="admin-item new"><div class="who">${esc(x.displayName || x.email)} <span class="what">${esc(idLabel(x.email))}</span></div>
-        <div class="what">Says they are <strong>${esc(x.personName)}</strong>${P(x.personId) && P(P(x.personId).parentId) ? ` (child of ${esc(P(P(x.personId).parentId).name)})` : ''}</div>
+        <div class="what">${x.personId ? `Says they are <strong>${esc(x.personName)}</strong>${P(x.personId) && P(P(x.personId).parentId) ? ` (child of ${esc(P(P(x.personId).parentId).name)})` : ''}` : '<strong>Not matched to the tree yet</strong>: pick the right person when you verify'}</div>
+        ${x.motherName ? `<div class="what">Mother: <strong>${esc(x.motherName)}</strong></div>` : ''}
+        ${x.descendants ? `<p class="msg"><strong>Children / grandchildren:</strong> ${esc(x.descendants)}</p>` : ''}
         ${x.message ? `<p class="msg">${esc(x.message)}</p>` : ''}
         <div class="row"><button class="btn small success" data-approve="${esc(x.email)}"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Verify</button>
-          <button class="btn small ghost" data-view="${esc(x.personId)}">View in tree</button>
+          ${x.personId ? `<button class="btn small ghost" data-view="${esc(x.personId)}">View in tree</button>` : ''}
           <button class="btn small danger" data-reject="${esc(x.email)}">Reject</button></div></div>`).join('') : '<p class="empty-note">No pending requests.</p>'}</div>
       <h2 class="section-title" style="margin-top:1.6rem">Offers to help others</h2><div class="admin-list">${S.helpReqs.length ? S.helpReqs.map(x => `
       <div class="admin-item new"><div class="who">${esc(x.helperName || x.helperEmail)} <span class="what">${esc(idLabel(x.helperEmail))}${P(x.helperPersonId) ? ' · ' + esc(P(x.helperPersonId).name) : ''}</span></div>
@@ -1090,8 +1122,9 @@ $('#admin-body').addEventListener('click', async e => {
     t.disabled = true;
     if (d.approve) {
       const x = S.claims.find(y => y.email === d.approve);
+      if (!x.personId || !P(x.personId)) { t.disabled = false; matchClaim(x); return; }
       await setDoc(doc(db, 'owners', x.email), { personId: x.personId, personName: x.personName, displayName: x.displayName || '', email: x.email, assignedAt: serverTimestamp() }, { merge: true });
-      await deleteDoc(doc(db, 'claims', x.email)); toast(`${x.displayName || x.email} is now verified`); logAct('claim.approve', x.personId, `Verified ${x.displayName || ''} (${idLabel(x.email)})`, x.personName);
+      await deleteDoc(doc(db, 'claims', x.email)); notifyServer('approved', x.email); toast(`${x.displayName || x.email} is now verified`); logAct('claim.approve', x.personId, `Verified ${x.displayName || ''} (${idLabel(x.email)})`, x.personName);
     } else if (d.reject) { const x = S.claims.find(y => y.email === d.reject); await deleteDoc(doc(db, 'claims', d.reject)); toast('Request rejected'); logAct('claim.reject', x?.personId, `Rejected ${x?.displayName || ''} (${idLabel(d.reject)})`, x?.personName); }
     else if (d.happrove) {
       const x = S.helpReqs.find(y => y.id === d.happrove);
@@ -1877,7 +1910,7 @@ function renderBanner() {
   let h = '';
   if (!S.user) h = `<span>Are you part of the <strong>Okalyashanu family</strong>? Sign in (with Google, or without if you have no Google account), then find your own name to add your children and their photos.</span><button class="btn primary small" data-b="signin">Sign in</button>`;
   else if (!S.isAdmin && !S.myPersonId && S.ownerReady) {
-    h = S.myClaim ? `<span>Thank you! Your request to be verified as <strong>${esc(S.myClaim.personName)}</strong> is waiting for the admin.</span>`
+    h = S.myClaim ? `<span>Thank you! Your request${S.myClaim.personName ? ` to be verified as <strong>${esc(S.myClaim.personName)}</strong>` : ' for access'} is waiting for the admin.${pushOn() ? ' You will get a notification when you are accepted.' : ''}</span>${pushOn() ? '' : '<button class="btn accent small" data-b="pushme">Notify me</button>'}${S.myClaim.personId ? '' : '<button class="btn ghost small" data-b="findme">Find my name</button>'}`
       : `<span>Welcome, <strong>${esc(S.user.displayName?.split(' ')[0] || 'family member')}</strong>! Please show us who you are: find <strong>your own name</strong> in the tree.</span><button class="btn accent small" data-b="findme">Find myself</button>`;
   }
   else if (S.myPersonId && S.ownerReady && roleKey && !S.profiles.has(S.myPersonId) && !sessionStorage.getItem('ft-prof-later'))
@@ -1885,7 +1918,7 @@ function renderBanner() {
   b.innerHTML = h; b.hidden = !h; setTopVar();
 }
 $('#onboard-banner').addEventListener('click', e => { const t = e.target.closest('[data-b]'); if (!t) return;
-  ({ signin: signIn, findme: findMyself, profile: () => editProfile(S.myPersonId), later: () => { sessionStorage.setItem('ft-prof-later', '1'); renderBanner(); } })[t.dataset.b]?.(); });
+  ({ signin: signIn, findme: findMyself, pushme: () => enablePush().then(renderBanner), profile: () => editProfile(S.myPersonId), later: () => { sessionStorage.setItem('ft-prof-later', '1'); renderBanner(); } })[t.dataset.b]?.(); });
 
 /* ================= auth & live feeds ================= */
 const provider = new GoogleAuthProvider();
@@ -1899,27 +1932,45 @@ function signIn() {
       <div class="field check" style="margin-top:16px"><input id="f-nogoogle" name="nogoogle" type="checkbox"><label for="f-nogoogle">I do not have a Google account</label></div>
       <div id="nog-wrap" hidden>
         ${field({ name: 'devname', label: 'Your full name', max: 80, help: 'As it appears (or should appear) in the family tree' })}
-        <p class="lead" style="font-size:.85rem">This phone or computer becomes your key: you pick your name in the tree and the admin accepts you. After that, this device opens the app straight away, with no password. On another device you simply request access again.</p>
+        ${field({ name: 'devmother', label: 'Your mother’s full name', max: 80, help: 'So the admin can place you in the family' })}
+        ${field({ name: 'devdesc', label: 'Or: your children or grandchildren', type: 'textarea', rows: 2, max: 500, help: 'If you are an elder, list some of your descendants instead' })}
+        <p class="lead" style="font-size:.85rem">Your details go to the admin, who confirms who you are. You will get a notification when you are accepted. After that, this phone or computer opens the app straight away, with no password. On another device you simply request access again.</p>
       </div>`,
     onOpen: () => {
       $('#dlg-google').onclick = () => { $('#dialog').close(); signInGoogle(); };
       const cb = $('#f-nogoogle'); cb.onchange = () => { $('#nog-wrap').hidden = !cb.checked; $('#dialog-ok').hidden = !cb.checked; if (cb.checked) $('#f-devname').focus(); };
     },
     onSubmit: async v => {
-      const name = clean(v.devname); if (!name) { toast('Please type your name', true); return false; }
+      const name = clean(v.devname), mother = clean(v.devmother || '').slice(0, 80), desc = (v.devdesc || '').trim().slice(0, 500);
+      if (!name) { toast('Please type your full name', true); return false; }
+      if (!mother && !desc) { toast('Please give your mother’s name, or some of your children or grandchildren', true); return false; }
       try {
         onboardShown = true;
         const cred = await signInAnonymously(auth);
         await updateProfile(cred.user, { displayName: name });
-        renderAccount();
-        toast(`Welcome, ${name.split(' ')[0]}! Now find your name in the tree`);
-        setTimeout(findMyself, 700);
+        const em = 'device:' + cred.user.uid;
+        S.myClaim = { personId: '', personName: '', displayName: name, motherName: mother, descendants: desc };
+        await setDoc(doc(db, 'claims', em), { personId: '', personName: '', displayName: name, motherName: mother, descendants: desc, message: '', createdAt: serverTimestamp() });
+        notifyServer('claim', em); logAct('claim.request', '', `Asked for access (mother: ${mother || '-'})`);
+        renderAccount(); renderBanner();
+        setTimeout(() => accessRequested(name), 300);
       } catch (e) {
         if (e.code === 'auth/operation-not-allowed' || e.code === 'auth/admin-restricted-operation') { toast('Sign-in without Google is not switched on yet. Please ask the family admin.', true); return false; }
         throw e;
       }
     }
   });
+}
+function accessRequested(name) {
+  formDialog({ title: 'Request sent to the admin', hideOk: true,
+    html: `<p>Thank you, <strong>${esc(name.split(' ')[0])}</strong>! The admin will check your details and accept you.</p>
+      <p>Turn on notifications so this phone tells you as soon as you are accepted.</p>
+      <button type="button" class="btn accent" id="dlg-push" style="width:100%;min-height:46px;margin:6px 0"><svg class="ico" aria-hidden="true"><use href="#i-ring"/></svg>Notify me when I am accepted</button>
+      <button type="button" class="btn ghost" id="dlg-find" style="width:100%;min-height:46px;margin:6px 0"><svg class="ico" aria-hidden="true"><use href="#i-me"/></svg>I can see my name in the tree</button>`,
+    onOpen: () => {
+      $('#dlg-push').onclick = async () => { await enablePush(); if (pushOn()) { $('#dlg-push').disabled = true; $('#dlg-push').lastChild.textContent = 'Notifications are on'; } };
+      $('#dlg-find').onclick = () => { $('#dialog').close(); findMyself(); };
+    }, onSubmit: async () => {} });
 }
 async function signInGoogle() {
   try { await signInWithPopup(auth, provider); }

@@ -73,9 +73,12 @@ service cloud.firestore {
     match /claims/{e} {
       allow read: if signedIn() && (e == email() || isAdmin());
       allow create, update: if signedIn() && e == email()
-         && request.resource.data.keys().hasOnly(['personId','personName','displayName','message','createdAt'])
+         && request.resource.data.keys().hasOnly(['personId','personName','displayName','message','motherName','descendants','createdAt'])
          && request.resource.data.personId is string
-         && (!('message' in request.resource.data) || str(request.resource.data.message, 500));
+         && (!('message' in request.resource.data) || str(request.resource.data.message, 500))
+         && (!('motherName' in request.resource.data) || str(request.resource.data.motherName, 80))
+         && (!('descendants' in request.resource.data) || str(request.resource.data.descendants, 500))
+         && (!('displayName' in request.resource.data) || str(request.resource.data.displayName, 80));
       allow delete: if signedIn() && (e == email() || isAdmin());
     }
 

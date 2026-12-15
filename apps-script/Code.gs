@@ -139,12 +139,14 @@ function notify_(user, req) {
   if (!/^[\w@.:+-]{1,200}$/.test(id)) throw new Error('Bad id');
   const mine = id === user.email || id.indexOf(user.email + '__') === 0;
   let to = [], title = '', body = '', link = APP_URL + '#view=admin', tag = kind;
+  if (kind === 'approved') return approved_(user, id);
   const d = ownerGet_({ claim: 'claims/', help: 'helpRequests/', report: 'reports/', nomination: 'elderNominations/', announcement: 'announcements/' }[kind] + encodeURIComponent(id));
   const f = d && d.fields;
   if (!f || !fresh_(f)) return { ok: true, sent: 0, note: 'nothing new' };
   if (kind === 'claim' && mine) {
     to = admins_(); title = 'New request to join';
-    body = (str_(f, 'displayName') || 'A relative') + ' says “this is me”: ' + str_(f, 'personName') + '. Please verify.';
+    body = (str_(f, 'displayName') || 'A relative') + (str_(f, 'personName') ? ' says “this is me”: ' + str_(f, 'personName') + '.'
+      : ' asks for access' + (str_(f, 'motherName') ? ' (mother: ' + str_(f, 'motherName') + ')' : '') + '.') + ' Please verify.';
   } else if (kind === 'help' && mine) {
     to = admins_(); title = 'New offer to help';
     body = (str_(f, 'helperName') || 'A relative') + ' wants to help ' + str_(f, 'personName') + '.';
@@ -163,7 +165,20 @@ function notify_(user, req) {
   } else {
     throw new Error('Not allowed');
   }
-  const want = {}; to.forEach(function (e) { if (e && e !== user.email) want[e] = true; });
+  return push_(to, user.email, title, body, link, tag);
+}
+
+// The admin accepted someone: tell that person (on every device they turned notifications on).
+function approved_(user, id) {
+  if (admins_().indexOf(user.email) < 0) throw new Error('Not allowed');
+  const o = ownerGet_('owners/' + encodeURIComponent(id)), f = o && o.fields;
+  const t = f && f.assignedAt && f.assignedAt.timestampValue;
+  if (!t || Date.now() - new Date(t).getTime() > 15 * 60 * 1000) return { ok: true, sent: 0, note: 'nothing new' };
+  return push_([id], '', '🎉 You are accepted!', 'The admin confirmed you as ' + (str_(f, 'personName') || 'a family member') + '. Open the ' + APP_NAME + ' app: you can now use it on this device.', APP_URL, 'approved');
+}
+
+function push_(to, exclude, title, body, link, tag) {
+  const want = {}; to.forEach(function (e) { if (e && e !== exclude) want[e] = true; });
   const tokens = ownerList_('pushTokens').filter(function (t) { return want[str_(t.fields, 'email')]; }).map(idOf_);
   if (!tokens.length) return { ok: true, sent: 0 };
   const url = 'https://fcm.googleapis.com/v1/projects/' + PROJECT + '/messages:send', h = ownerHeaders_();
