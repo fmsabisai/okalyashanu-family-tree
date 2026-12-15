@@ -178,6 +178,24 @@ service cloud.firestore {
     }
     // Devices that turned on notifications: the token is the id. Only the owner may write or remove it; nobody
     // reads the list from the app (the photo gateway reads it as the admin to send notifications).
+    // App-wide settings chosen by the admin: the app's name and icon (a small data: image).
+    match /settings/{sid} {
+      allow read: if true;
+      allow write: if isAdmin() && (
+        (sid == 'app' && request.resource.data.keys().hasOnly(['appName','updatedAt','updatedBy'])
+           && str(request.resource.data.appName, 40) && request.resource.data.appName.size() > 0)
+        || (sid == 'icon' && request.resource.data.keys().hasOnly(['data','updatedAt','updatedBy'])
+           && str(request.resource.data.data, 450000)
+           && (request.resource.data.data == '' || request.resource.data.data.matches('data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+'))));
+    }
+    // Announcements from the admin to everyone (also sent as a push notification).
+    match /broadcasts/{id} {
+      allow read: if signedIn();
+      allow create: if isAdmin() && request.resource.data.keys().hasOnly(['title','body','createdByEmail','createdByName','createdAt'])
+         && str(request.resource.data.title, 60) && str(request.resource.data.body, 300) && request.resource.data.body.size() > 0
+         && str(request.resource.data.createdByName, 80) && request.resource.data.createdByEmail == email();
+      allow delete: if isAdmin();
+    }
     match /pushTokens/{t} {
       allow create, update: if signedIn() && request.resource.data.email == email()
          && request.resource.data.keys().hasOnly(['email','ua','updatedAt']) && str(request.resource.data.ua, 200);

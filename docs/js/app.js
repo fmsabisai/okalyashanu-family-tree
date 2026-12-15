@@ -1064,7 +1064,7 @@ $('#news-body').addEventListener('click', async e => {
 function renderAdmin() {
   if (!S.isAdmin) { $('#admin-body').innerHTML = emptyCard('i-shield', 'Only the family admin can open this page.'); return; }
   const openReports = S.reports.filter(r => r.status !== 'done');
-  const tabs = [['requests', `Requests (${S.claims.length + S.helpReqs.length})`], ['news', `Family news (${openReports.length})`], ['elders', `Onkungulu Yezimo (${nominationsByPerson().length})`], ['members', `Members (${S.members.length})`], ['activity', 'Activity log']];
+  const tabs = [['requests', `Requests (${S.claims.length + S.helpReqs.length})`], ['news', `Family news (${openReports.length})`], ['elders', `Onkungulu Yezimo (${nominationsByPerson().length})`], ['members', `Members (${S.members.length})`], ['activity', 'Activity log'], ['settings', 'Settings']];
   let h = `<div class="news-toolbar"><div class="tabs" role="group" aria-label="Admin sections">${tabs.map(([k, l]) => `<button data-tab="${k}" aria-pressed="${S.adminTab === k}">${l}</button>`).join('')}</div></div>`;
   if (S.adminTab === 'requests') {
     h += `<h2 class="section-title">“This is me” requests</h2><div class="admin-list">${S.claims.length ? S.claims.map(x => `
@@ -1096,6 +1096,8 @@ function renderAdmin() {
           ${r.personId && P(r.personId) ? `<button class="btn small ghost" data-view="${esc(r.personId)}">Open person</button>` : ''}
           ${r.createdByEmail?.startsWith('device:') ? '' : `<a class="btn small ghost" href="mailto:${esc(r.createdByEmail)}?subject=${encodeURIComponent('Okalyashanu Family Tree: your news')}"><svg class="ico" aria-hidden="true"><use href="#i-mail"/></svg>Reply by email</a>`}
           <button class="btn small danger" data-rdel="${r.id}">Delete</button></div></div>`).join('') : '<p class="empty-note">No news yet.</p>'}</div>`;
+  } else if (S.adminTab === 'settings') {
+    h += settingsHTML();
   } else if (S.adminTab === 'activity') {
     h += adminActivityHTML();
   } else if (S.adminTab === 'elders') {
@@ -1119,7 +1121,13 @@ $('#admin-body').addEventListener('click', async e => {
     if (d.tab) { S.adminTab = d.tab; renderAdmin(); return; }
     if (d.view) { if (S.persons.has(d.view)) reveal(d.view); return; }
     if (d.actof) { showAccountActivity(d.actof); return; }
+    if (d.iconpick) { $('#set-icon-file').click(); return; }
     t.disabled = true;
+    if (d.setname) { await saveAppName(); return; }
+    if (d.seticon) { await saveAppIcon(false); return; }
+    if (d.reseticon) { await saveAppIcon(true); return; }
+    if (d.bcast) { sendBroadcast(); return; }
+    if (d.bcdel) { await deleteDoc(doc(db, 'broadcasts', d.bcdel)); toast('Announcement removed from the app'); logAct('broadcast.delete', '', ''); return; }
     if (d.approve) {
       const x = S.claims.find(y => y.email === d.approve);
       if (!x.personId || !P(x.personId)) { t.disabled = false; matchClaim(x); return; }
@@ -1147,7 +1155,7 @@ $('#admin-body').addEventListener('click', async e => {
 const ACT = {
   'person.add': ['Added a person', 'i-plus', 'tree'], 'person.edit': ['Edited a person', 'i-edit', 'tree'], 'person.deceased': ['Recorded a passing', 'i-candle', 'tree'],
   'person.delete': ['Deleted from the tree', 'i-trash', 'tree'], 'photo.upload': ['Uploaded a photo', 'i-camera', 'tree'], 'photo.remove': ['Removed a photo', 'i-trash', 'tree'],
-  'profile.save': ['Updated a profile', 'i-user', 'profile'], 'push.on': ['Turned on notifications', 'i-ring', 'profile'], 'push.off': ['Turned off notifications', 'i-ring', 'profile'],
+  'profile.save': ['Updated a profile', 'i-user', 'profile'], 'settings.save': ['Changed app settings', 'i-tool', 'admin'], 'broadcast.send': ['Sent an announcement to everyone', 'i-ring', 'admin'], 'broadcast.delete': ['Removed an announcement', 'i-trash', 'admin'], 'push.on': ['Turned on notifications', 'i-ring', 'profile'], 'push.off': ['Turned off notifications', 'i-ring', 'profile'],
   'claim.request': ['Asked to be verified', 'i-me', 'access'], 'claim.approve': ['Verified a member', 'i-check', 'access'], 'claim.reject': ['Rejected a verification', 'i-close', 'access'],
   'account.link': ['Linked an account', 'i-link', 'access'], 'account.unlink': ['Removed member access', 'i-close', 'access'],
   'help.request': ['Offered to help', 'i-help', 'access'], 'help.approve': ['Approved a helper', 'i-check', 'access'], 'help.reject': ['Declined a helper', 'i-close', 'access'], 'help.revoke': ['Removed helper access', 'i-close', 'access'],
@@ -1992,6 +2000,8 @@ onAuthStateChanged(auth, async user => {
   S.savedTree = null; S.treePrefsReady = false; clearTimeout(treeSaveT);
   if (S.email) {
     loadTreePrefs(); refreshPush();
+    unsubs.push(onSnapshot(query(collection(db, 'broadcasts'), orderBy('createdAt', 'desc'), limit(5)), s => {
+      S.broadcasts = s.docs.map(d => ({ id: d.id, ...d.data() })); renderNotice(); if (S.view === 'admin' && S.adminTab === 'settings') renderAdmin(); }, () => {}));
     try { S.isAdmin = (await getDoc(doc(db, 'admins', S.email))).exists(); } catch {}
     try { const c = await getDoc(doc(db, 'claims', S.email)); if (c.exists()) S.myClaim = c.data(); } catch {}
     unsubs.push(onSnapshot(doc(db, 'owners', S.email), s => {
@@ -2168,6 +2178,123 @@ function toggleMenu() {
 }
 document.addEventListener('click', e => { if (!e.target.closest('.menu')) document.querySelector('.menu')?.remove(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelector('.menu')?.remove(); });
+
+/* ================= admin settings: app name, icon, announcement to everyone ================= */
+const APPNAME_DEFAULT = 'Okalyashanu';
+const APP = { name: localStorage.getItem('ft-appname') || APPNAME_DEFAULT, icon: localStorage.getItem('ft-appicon') || '' };
+const appTitle = n => /family|tree/i.test(n) ? n : n + ' Family Tree';
+function applyAppName() {
+  const n = APP.name || APPNAME_DEFAULT, span = document.querySelector('.brand span');
+  if (span && span.firstChild && span.firstChild.nodeType === 3) span.firstChild.nodeValue = n;
+  document.querySelector('.brand')?.setAttribute('aria-label', n + ' home');
+  document.title = appTitle(n);
+  document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', n);
+  $('#splash')?.setAttribute('aria-label', appTitle(n) + ' is loading');
+  const sw = document.querySelector('#splash .splash-word'), word = n.trim().split(/\s+/)[0].toUpperCase().slice(0, 16);
+  if (sw && sw.textContent !== word) sw.innerHTML = [...word].map((ch, i) => `<span style="animation-delay:${(1.55 + i * .05).toFixed(2)}s">${esc(ch)}</span>`).join('');
+}
+function applyAppIcon() {
+  const ic = APP.icon, brand = document.querySelector('.brand img');
+  if (brand) { brand.dataset.orig ||= brand.getAttribute('src'); brand.src = ic || brand.dataset.orig; brand.style.borderRadius = ic ? '9px' : ''; brand.style.objectFit = 'cover'; }
+  document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]').forEach(l => {
+    if (!l.dataset.orig) { l.dataset.orig = l.getAttribute('href'); l.dataset.otype = l.getAttribute('type') || ''; }
+    l.href = ic || l.dataset.orig; if (ic) l.type = ic.slice(5, ic.indexOf(';')); else if (l.dataset.otype) l.type = l.dataset.otype; else l.removeAttribute('type');
+  });
+  const sp = document.querySelector('#splash .splash-logo');
+  if (sp && ic) { const im = document.createElement('img'); im.className = 'splash-logo splash-custom'; im.src = ic; im.alt = ''; im.style.cssText = 'width:132px;height:132px;border-radius:28px;object-fit:cover'; sp.replaceWith(im); }
+}
+applyAppName(); applyAppIcon();
+onSnapshot(doc(db, 'settings', 'app'), snap => {
+  const n = (snap.exists() && snap.data().appName) || APPNAME_DEFAULT;
+  if (n !== APP.name) { APP.name = n; localStorage.setItem('ft-appname', n); applyAppName(); }
+}, () => {});
+onSnapshot(doc(db, 'settings', 'icon'), snap => {
+  const ic = (snap.exists() && snap.data().data) || '';
+  if (ic !== APP.icon) { APP.icon = ic; ic ? localStorage.setItem('ft-appicon', ic) : localStorage.removeItem('ft-appicon'); applyAppIcon(); if (S.view === 'admin' && S.adminTab === 'settings') renderAdmin(); }
+}, () => {});
+
+// A picture -> square PNG (or JPEG if large), 256 px, as a data: URL.
+function iconFromFile(file) {
+  return new Promise((ok, bad) => {
+    if (!/^image\//.test(file.type)) return bad(new Error('Please choose a picture file'));
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const side = Math.min(img.naturalWidth, img.naturalHeight), N = 256, c = document.createElement('canvas'); c.width = c.height = N;
+      const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+      g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, N, N);
+      URL.revokeObjectURL(url);
+      let out = c.toDataURL('image/png'); if (out.length > 300000) out = c.toDataURL('image/jpeg', 0.9);
+      ok(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); bad(new Error('That picture could not be read')); };
+    img.src = url;
+  });
+}
+$('#admin-body').addEventListener('change', async e => {
+  if (e.target.id !== 'set-icon-file' || !e.target.files[0]) return;
+  try { S.pendingIcon = await iconFromFile(e.target.files[0]); $('#set-icon-prev').src = S.pendingIcon; $('#set-icon-save').disabled = false; }
+  catch (err) { toast(err.message, true); }
+});
+async function saveAppName() {
+  const n = clean($('#set-appname').value).slice(0, 40);
+  if (!n) { toast('Please type a name for the app', true); return; }
+  if (n === APP.name) { toast('That is already the name'); return; }
+  const before = APP.name;
+  await setDoc(doc(db, 'settings', 'app'), { appName: n, updatedAt: serverTimestamp(), updatedBy: S.email });
+  toast(`The app is now called “${n}”`); logAct('settings.save', '', `App renamed from “${before}” to “${n}”`);
+}
+async function saveAppIcon(reset) {
+  if (!reset && !S.pendingIcon) { toast('Please choose a picture first', true); return; }
+  await setDoc(doc(db, 'settings', 'icon'), { data: reset ? '' : S.pendingIcon, updatedAt: serverTimestamp(), updatedBy: S.email });
+  S.pendingIcon = null; toast(reset ? 'The original icon is back' : 'New app icon saved for everyone');
+  logAct('settings.save', '', reset ? 'App icon reset to the original' : 'App icon changed');
+}
+function sendBroadcast() {
+  const title = clean($('#bc-title').value).slice(0, 60), body = String($('#bc-body').value || '').trim().slice(0, 300);
+  if (!body) { toast('Please write the announcement', true); return; }
+  formDialog({ title: 'Send to everyone?', ok: 'Send now', okClass: 'accent',
+    html: `<p>This goes as a <strong>notification to every phone and computer</strong> that turned notifications on, and shows at the top of the app for everyone for 14 days.</p>
+      <div class="admin-item"><strong>${esc(title || appTitle(APP.name))}</strong><p class="msg" style="margin:.3rem 0 0">${esc(body)}</p></div>`,
+    onSubmit: async () => {
+      const ref = await addDoc(collection(db, 'broadcasts'), { title, body, createdByEmail: S.email, createdByName: S.user.displayName || '', createdAt: serverTimestamp() });
+      notifyServer('broadcast', ref.id); logAct('broadcast.send', '', `${title ? title + ': ' : ''}${body}`);
+      $('#bc-title').value = ''; $('#bc-body').value = ''; toast('Sent to everyone');
+    } });
+}
+function settingsHTML() {
+  const ic = S.pendingIcon || APP.icon || 'icons/icon-192.png';
+  const list = (S.broadcasts || []).map(b => `<div class="admin-item"><div class="who">${esc(b.title || 'Announcement')} <span class="what">${b.createdAt?.toDate ? esc(b.createdAt.toDate().toLocaleString()) : 'just now'}</span></div>
+      <p class="msg">${esc(b.body)}</p><div class="row"><button class="btn small danger" data-bcdel="${esc(b.id)}"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg>Remove from the app</button></div></div>`).join('');
+  return `<h2 class="section-title">App settings</h2>
+    <div class="settings-grid">
+    <div class="admin-item"><h3 class="set-h">App name</h3>
+      <div class="field"><label for="set-appname">Name shown at the top of the app</label><input id="set-appname" maxlength="40" value="${esc(APP.name)}" autocomplete="off"></div>
+      <p class="help">Changes the name in the top bar and the browser tab for everyone, straight away. The original is “${APPNAME_DEFAULT}”.</p>
+      <div class="row"><button class="btn primary small" data-setname="1"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Save name</button></div></div>
+    <div class="admin-item"><h3 class="set-h">App icon</h3>
+      <div class="row" style="align-items:center;gap:14px"><img id="set-icon-prev" src="${esc(ic)}" alt="Current app icon" width="72" height="72" style="border-radius:16px;object-fit:cover;background:#fff;border:1px solid var(--line)">
+        <input id="set-icon-file" type="file" accept="image/*" hidden><button class="btn small" data-iconpick="1"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg>Choose a picture</button></div>
+      <p class="help">A square picture works best; it is cropped to a square. It replaces the logo in the app, the browser tab icon and the icon for new “Add to Home Screen” installs. Apps already installed keep their old home-screen icon.</p>
+      <div class="row"><button class="btn primary small" id="set-icon-save" data-seticon="1" ${S.pendingIcon ? '' : 'disabled'}><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Save icon</button>
+        ${APP.icon ? '<button class="btn ghost small" data-reseticon="1">Use the original icon</button>' : ''}</div></div>
+    <div class="admin-item"><h3 class="set-h">Announcement to everyone</h3>
+      <div class="field"><label for="bc-title">Title (optional)</label><input id="bc-title" maxlength="60" autocomplete="off" placeholder="${esc(appTitle(APP.name))}"></div>
+      <div class="field"><label for="bc-body">Message</label><textarea id="bc-body" rows="3" maxlength="300" placeholder="e.g. The family meeting moves to Saturday 10:00 at the homestead."></textarea></div>
+      <p class="help">Sent as a notification to every phone and computer that turned notifications on, and shown at the top of the app for everyone for 14 days.</p>
+      <div class="row"><button class="btn accent small" data-bcast="1"><svg class="ico" aria-hidden="true"><use href="#i-send"/></svg>Send to everyone</button></div></div>
+    </div>
+    ${list ? `<h2 class="section-title" style="margin-top:1.4rem">Recent announcements</h2><div class="admin-list">${list}</div>` : ''}`;
+}
+// The newest announcement (under 14 days old) shows at the top of the app until dismissed.
+function renderNotice() {
+  const el = $('#global-notice'), b = (S.broadcasts || [])[0];
+  const fresh = b && (!b.createdAt?.toMillis || Date.now() - b.createdAt.toMillis() < 14 * 864e5);
+  if (!fresh || localStorage.getItem('ft-notice-seen') === b.id) { el.hidden = true; el.innerHTML = ''; setTopVar(); return; }
+  el.innerHTML = `<svg class="ico" aria-hidden="true"><use href="#i-ring"/></svg><span><strong>${esc(b.title || 'Announcement')}</strong> ${esc(b.body)}</span>
+    <button class="btn ghost small" data-nclose="${esc(b.id)}" aria-label="Dismiss announcement"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>`;
+  el.hidden = false; setTopVar();
+}
+$('#global-notice').addEventListener('click', e => { const b = e.target.closest('[data-nclose]'); if (!b) return; localStorage.setItem('ft-notice-seen', b.dataset.nclose); renderNotice(); });
 
 /* ================= people feed ================= */
 onSnapshot(collection(db, 'persons'), snap => {

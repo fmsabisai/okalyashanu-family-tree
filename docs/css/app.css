@@ -607,3 +607,12 @@ dialog { max-height: calc(100svh - 20px - var(--sat) - var(--sab)); max-width: c
 /* push notification prompt */
 .push-prompt { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; padding: 10px 14px; border-radius: 12px; background: var(--gold-soft); border: 1px solid var(--line); font-size: .92rem; }
 .push-prompt[hidden] { display: none; }
+
+/* admin settings + announcement banner */
+.settings-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: start; }
+.settings-grid .admin-item { margin: 0; }
+.set-h { margin: 0 0 .6rem; font-size: 1.02rem; }
+.global-notice { display: flex; align-items: flex-start; gap: 10px; background: var(--gold-soft); border: 1px solid var(--gold, #c9a227); }
+.global-notice > span { flex: 1; }
+.global-notice > .ico { flex: none; margin-top: 3px; }
+.splash-custom { width: 132px; height: 132px; border-radius: 28px; object-fit: cover; box-shadow: 0 10px 30px rgba(0,0,0,.25); }

@@ -140,7 +140,7 @@ function notify_(user, req) {
   const mine = id === user.email || id.indexOf(user.email + '__') === 0;
   let to = [], title = '', body = '', link = APP_URL + '#view=admin', tag = kind;
   if (kind === 'approved') return approved_(user, id);
-  const d = ownerGet_({ claim: 'claims/', help: 'helpRequests/', report: 'reports/', nomination: 'elderNominations/', announcement: 'announcements/' }[kind] + encodeURIComponent(id));
+  const d = ownerGet_({ claim: 'claims/', help: 'helpRequests/', report: 'reports/', nomination: 'elderNominations/', announcement: 'announcements/', broadcast: 'broadcasts/' }[kind] + encodeURIComponent(id));
   const f = d && d.fields;
   if (!f || !fresh_(f)) return { ok: true, sent: 0, note: 'nothing new' };
   if (kind === 'claim' && mine) {
@@ -162,6 +162,10 @@ function notify_(user, req) {
     title = '📅 ' + cut_(str_(f, 'title'), 60);
     body = [str_(f, 'date'), str_(f, 'time'), str_(f, 'location')].filter(String).join(' · ') + (str_(f, 'createdByName') ? ' — from ' + str_(f, 'createdByName') : '');
     link = APP_URL + '#view=news'; tag = 'ann-' + id;
+  } else if (kind === 'broadcast' && str_(f, 'createdByEmail') === user.email && admins_().indexOf(user.email) >= 0) {
+    to = ownerList_('pushTokens').map(function (t) { return str_(t.fields, 'email'); });
+    title = '📣 ' + cut_(str_(f, 'title') || appName_(), 60); body = cut_(str_(f, 'body'), 220);
+    link = APP_URL; tag = 'bc-' + id;
   } else {
     throw new Error('Not allowed');
   }
@@ -174,7 +178,13 @@ function approved_(user, id) {
   const o = ownerGet_('owners/' + encodeURIComponent(id)), f = o && o.fields;
   const t = f && f.assignedAt && f.assignedAt.timestampValue;
   if (!t || Date.now() - new Date(t).getTime() > 15 * 60 * 1000) return { ok: true, sent: 0, note: 'nothing new' };
-  return push_([id], '', '🎉 You are accepted!', 'The admin confirmed you as ' + (str_(f, 'personName') || 'a family member') + '. Open the ' + APP_NAME + ' app: you can now use it on this device.', APP_URL, 'approved');
+  return push_([id], '', '🎉 You are accepted!', 'The admin confirmed you as ' + (str_(f, 'personName') || 'a family member') + '. Open the ' + appName_() + ' app: you can now use it on this device.', APP_URL, 'approved');
+}
+
+// The app's name as the admin set it in Settings (falls back to APP_NAME).
+function appName_() {
+  const d = ownerGet_('settings/app'), n = d && d.fields ? str_(d.fields, 'appName') : '';
+  return n ? (/family|tree/i.test(n) ? n : n + ' Family Tree') : APP_NAME;
 }
 
 function push_(to, exclude, title, body, link, tag) {
