@@ -265,3 +265,12 @@ function sendTestNotification() {
   }));
   res.forEach(function (r) { console.log(r.getResponseCode() + ' ' + r.getContentText().slice(0, 200)); });
 }
+
+// Diagnostic (read-only): shows what the gateway sees when it lists devices and admins.
+function diagnosePush() {
+  ['pushTokens', 'admins', 'owners'].forEach(function (col) {
+    const r = UrlFetchApp.fetch(FS + col + '?pageSize=5', { headers: ownerHeaders_(), muteHttpExceptions: true });
+    const t = r.getContentText(); let n = 0; try { n = (JSON.parse(t).documents || []).length; } catch (e) {}
+    console.log(col + ': HTTP ' + r.getResponseCode() + ', docs in first page: ' + n + (r.getResponseCode() !== 200 ? ' :: ' + t.slice(0, 300) : ''));
+  });
+}
