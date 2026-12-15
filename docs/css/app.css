@@ -603,3 +603,7 @@ dialog { max-height: calc(100svh - 20px - var(--sat) - var(--sab)); max-width: c
   .tabs button { flex: none; white-space: nowrap; }
   .foot-actions .btn { flex: 1 1 240px; justify-content: center; white-space: normal; text-align: center; }
 }
+
+/* push notification prompt */
+.push-prompt { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; padding: 10px 14px; border-radius: 12px; background: var(--gold-soft); border: 1px solid var(--line); font-size: .92rem; }
+.push-prompt[hidden] { display: none; }

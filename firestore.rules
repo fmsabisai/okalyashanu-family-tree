@@ -173,6 +173,13 @@ service cloud.firestore {
          && request.resource.data.keys().hasOnly(['expanded','updatedAt'])
          && request.resource.data.expanded is list && request.resource.data.expanded.size() <= 800;
     }
+    // Devices that turned on notifications: the token is the id. Only the owner may write or remove it; nobody
+    // reads the list from the app (the photo gateway reads it as the admin to send notifications).
+    match /pushTokens/{t} {
+      allow create, update: if signedIn() && request.resource.data.email == email()
+         && request.resource.data.keys().hasOnly(['email','ua','updatedAt']) && str(request.resource.data.ua, 200);
+      allow delete: if signedIn() && resource.data.email == email();
+    }
     match /presence/{em} {
       allow read: if inFamily();
       allow create, update: if inFamily() && em == email()

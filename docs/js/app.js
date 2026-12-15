@@ -8,6 +8,7 @@ import {
   collection, doc, onSnapshot, addDoc, updateDoc, setDoc, deleteDoc, getDoc, writeBatch, serverTimestamp,
   query, where, orderBy, limitToLast, limit, getDocs, arrayUnion, arrayRemove, deleteField
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { getMessaging, getToken, deleteToken, isSupported as messagingSupported } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js';
 import { firebaseConfig, PHOTO_API } from './firebase-config.js';
 
 const app = initializeApp(firebaseConfig);
@@ -404,6 +405,7 @@ async function sharePerson(id) {
 }
 // A person link opened while the app is already running (installed app, pasted link, back/forward)
 addEventListener('hashchange', () => {
+  const v = location.hash.match(/view=(admin|news|chat|people|tree)/); if (v) { setView(v[1]); return; }
   const m = location.hash.match(/p=([\w-]+)/);
   if (m && S.persons.has(decodeURIComponent(m[1]))) { if (S.view !== 'tree') setView('tree'); reveal(decodeURIComponent(m[1])); }
 });
@@ -777,7 +779,7 @@ function claimPerson(id) {
     html: `<p>The family admin will verify that your Google account (<strong>${esc(S.user.email)}</strong>) belongs to <strong>${esc(p.name)}</strong>. After that you can add and edit your children and their photos.</p>`,
     fields: [{ name: 'message', label: 'Message to the admin (optional)', type: 'textarea', help: 'e.g. your parents’ names, to help the admin confirm' }],
     onSubmit: async v => {
-      await setDoc(doc(db, 'claims', S.email), { personId: id, personName: p.name, displayName: S.user.displayName || '', message: (v.message || '').trim().slice(0, 500), createdAt: serverTimestamp() });
+      await setDoc(doc(db, 'claims', S.email), { personId: id, personName: p.name, displayName: S.user.displayName || '', message: (v.message || '').trim().slice(0, 500), createdAt: serverTimestamp() }); notifyServer('claim', S.email);
       S.myClaim = { personId: id, personName: p.name }; logAct('claim.request', id, 'Said: this is me');
       toast('Thank you! Your request was sent to the admin'); renderBanner(); openPanel(id);
     }
@@ -806,7 +808,7 @@ function findMyself() {
     },
     onSubmit: async v => {
       if (!chosen) { toast('Please select your name from the list', true); return false; }
-      await setDoc(doc(db, 'claims', S.email), { personId: chosen, personName: P(chosen).name, displayName: S.user.displayName || '', message: (v.message || '').trim().slice(0, 500), createdAt: serverTimestamp() });
+      await setDoc(doc(db, 'claims', S.email), { personId: chosen, personName: P(chosen).name, displayName: S.user.displayName || '', message: (v.message || '').trim().slice(0, 500), createdAt: serverTimestamp() }); notifyServer('claim', S.email);
       S.myClaim = { personId: chosen, personName: P(chosen).name }; logAct('claim.request', chosen, 'Said: this is me');
       toast('Thank you! The admin will verify you soon'); renderBanner(); reveal(chosen);
     }
@@ -820,7 +822,7 @@ function offerHelp(id) {
     fields: [{ name: 'reason', label: 'How are you related, and why are you helping?', type: 'textarea', required: true }],
     onSubmit: async v => {
       await setDoc(doc(db, 'helpRequests', `${S.email}__${id}`), { helperEmail: S.email, helperName: S.user.displayName || '', helperPersonId: S.myPersonId,
-        personId: id, personName: p.name, reason: (v.reason || '').trim().slice(0, 500), createdAt: serverTimestamp() });
+        personId: id, personName: p.name, reason: (v.reason || '').trim().slice(0, 500), createdAt: serverTimestamp() }); notifyServer('help', `${S.email}__${id}`);
       toast('Request sent. The admin will review it'); logAct('help.request', id, (v.reason || '').trim());
     }
   });
@@ -836,8 +838,8 @@ function shareNews(personId = '') {
              { name: 'message', label: 'Details', type: 'textarea', rows: 5, max: 3000, required: true, help: 'Names, dates, places, and anything else the admin should know' }],
     onSubmit: async v => {
       const message = (v.message || '').trim(); if (!message) return false;
-      await addDoc(collection(db, 'reports'), { type: v.type, personId: personId || '', personName: p?.name || '', message,
-        createdByEmail: S.email, createdByName: S.user.displayName || '', status: 'new', createdAt: serverTimestamp() });
+      const rRef = await addDoc(collection(db, 'reports'), { type: v.type, personId: personId || '', personName: p?.name || '', message,
+        createdByEmail: S.email, createdByName: S.user.displayName || '', status: 'new', createdAt: serverTimestamp() }); notifyServer('report', rRef.id);
       toast('Thank you! Your news was sent to the admin'); logAct('news.share', personId, `${REPORT_TYPES.find(t => t[0] === v.type)?.[1] || 'News'}: ${message}`);
     }
   });
@@ -952,7 +954,7 @@ function newAnnouncement({ preselect = [] } = {}) {
       if (!all && !picked.length) { toast('Please choose at least one family member', true); return false; }
       const data = { type: v.type, title, date: v.date, time: v.time || '', endTime: v.endTime || '', location: clean(v.location), details: (v.details || '').trim(), mapUrl: clean(v.mapUrl).slice(0, 300), tasks: parseTasks(v.tasks),
         audienceAll: all, audienceEmails: all ? [] : picked, createdByEmail: S.email, createdByName: S.user.displayName || '', createdAt: serverTimestamp() };
-      const ref = await addDoc(collection(db, 'announcements'), data);
+      const ref = await addDoc(collection(db, 'announcements'), data); notifyServer('announcement', ref.id);
       toast('Announcement published'); logAct('event.create', '', `${title} (${v.date}${data.location ? ', ' + data.location : ''})`);
       if (v.invite) { try { await sendInvites({ id: ref.id, ...data }); } catch (e) { toast(friendlyError(e), true); } }
     }
@@ -1112,7 +1114,7 @@ $('#admin-body').addEventListener('click', async e => {
 const ACT = {
   'person.add': ['Added a person', 'i-plus', 'tree'], 'person.edit': ['Edited a person', 'i-edit', 'tree'], 'person.deceased': ['Recorded a passing', 'i-candle', 'tree'],
   'person.delete': ['Deleted from the tree', 'i-trash', 'tree'], 'photo.upload': ['Uploaded a photo', 'i-camera', 'tree'], 'photo.remove': ['Removed a photo', 'i-trash', 'tree'],
-  'profile.save': ['Updated a profile', 'i-user', 'profile'],
+  'profile.save': ['Updated a profile', 'i-user', 'profile'], 'push.on': ['Turned on notifications', 'i-ring', 'profile'], 'push.off': ['Turned off notifications', 'i-ring', 'profile'],
   'claim.request': ['Asked to be verified', 'i-me', 'access'], 'claim.approve': ['Verified a member', 'i-check', 'access'], 'claim.reject': ['Rejected a verification', 'i-close', 'access'],
   'account.link': ['Linked an account', 'i-link', 'access'], 'account.unlink': ['Removed member access', 'i-close', 'access'],
   'help.request': ['Offered to help', 'i-help', 'access'], 'help.approve': ['Approved a helper', 'i-check', 'access'], 'help.reject': ['Declined a helper', 'i-close', 'access'], 'help.revoke': ['Removed helper access', 'i-close', 'access'],
@@ -1217,7 +1219,7 @@ function recommendElder(id) {
     fields: [{ name: 'reason', label: `Why should ${p.name.split(' ')[0]} be ${ELDER}?`, type: 'textarea', rows: 4, max: 1000, required: true, help: 'e.g. knows all the branches and elders, keeps track of births and funerals' }],
     onSubmit: async v => {
       const reason = String(v.reason || '').trim(); if (!reason) return false;
-      await setDoc(doc(db, 'elderNominations', `${S.email}__${id}`), { personId: id, personName: p.name, reason, byEmail: S.email, byName: S.user.displayName || '', byPersonId: S.myPersonId || '', createdAt: serverTimestamp() });
+      await setDoc(doc(db, 'elderNominations', `${S.email}__${id}`), { personId: id, personName: p.name, reason, byEmail: S.email, byName: S.user.displayName || '', byPersonId: S.myPersonId || '', createdAt: serverTimestamp() }); notifyServer('nomination', `${S.email}__${id}`);
       toast(`Thank you! Your recommendation of ${p.name} was sent to the admin`); logAct('elder.recommend', id, reason);
     }
   });
@@ -1938,7 +1940,7 @@ onAuthStateChanged(auth, async user => {
   S.ann = new Map(); S.thumbs = new Map(); S.fullPhotos = new Map(); calToken = null;
   S.savedTree = null; S.treePrefsReady = false; clearTimeout(treeSaveT);
   if (S.email) {
-    loadTreePrefs();
+    loadTreePrefs(); refreshPush();
     try { S.isAdmin = (await getDoc(doc(db, 'admins', S.email))).exists(); } catch {}
     try { const c = await getDoc(doc(db, 'claims', S.email)); if (c.exists()) S.myClaim = c.data(); } catch {}
     unsubs.push(onSnapshot(doc(db, 'owners', S.email), s => {
@@ -2006,8 +2008,82 @@ function renderAccount() {
       <span class="uname">${esc(u.displayName?.split(' ')[0] || u.email || 'Me')}</span></button>`;
   $('#user-chip').onclick = e => { e.stopPropagation(); toggleMenu(); };
 }
+/* ================= push notifications ================= */
+// Each phone/computer that turns notifications on stores its FCM token in pushTokens/{token} (with the
+// person's id). The photo gateway (Apps Script, running as the admin) sends the notifications: to the
+// admin when a request comes in, and to the family when someone posts an announcement.
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IS_STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let messaging = null, pushOK = null;
+async function pushSupported() {
+  if (pushOK !== null) return pushOK;
+  pushOK = 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window && await messagingSupported().catch(() => false);
+  return pushOK;
+}
+const pushOn = () => !!localStorage.getItem('ft-push') && 'Notification' in window && Notification.permission === 'granted';
+async function pushToken() {
+  messaging ||= getMessaging(app);
+  const reg = await navigator.serviceWorker.register('sw.js');
+  await navigator.serviceWorker.ready;
+  return getToken(messaging, { serviceWorkerRegistration: reg });
+}
+async function savePushToken(t) {
+  const old = localStorage.getItem('ft-push');
+  if (old && old !== t) { try { await deleteDoc(doc(db, 'pushTokens', old)); } catch {} }
+  await setDoc(doc(db, 'pushTokens', t), { email: S.email, ua: navigator.userAgent.slice(0, 200), updatedAt: serverTimestamp() });
+  localStorage.setItem('ft-push', t);
+}
+async function enablePush() {
+  if (!S.email) { toast('Please sign in first', true); return; }
+  if (IS_IOS && !IS_STANDALONE) {
+    formDialog({ title: 'Notifications on iPhone and iPad', ok: 'OK', html: `<p>Apple only allows notifications for apps on the Home Screen.</p>
+      <ol><li>Tap <strong>Share</strong> <span aria-hidden="true">⬆️</span> at the bottom of Safari.</li><li>Choose <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</li>
+      <li>Open the app from the new icon, sign in, and turn on notifications from your name at the top.</li></ol>`, onSubmit: async () => {} });
+    return;
+  }
+  if (!await pushSupported()) { toast('This browser cannot show notifications. Try Chrome, Edge, Firefox or Safari.', true); return; }
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { toast('Notifications are blocked. Allow them for this app in the phone or browser settings.', true); renderPushPrompts(); return; }
+    await savePushToken(await pushToken());
+    toast('Notifications are on for this device'); logAct('push.on', '', navigator.userAgent.slice(0, 80));
+  } catch (e) { console.warn('push', e); toast('Could not turn on notifications: ' + (e.message || e), true); }
+  renderPushPrompts();
+}
+async function disablePush(say = true) {
+  const t = localStorage.getItem('ft-push');
+  if (t) { try { await deleteDoc(doc(db, 'pushTokens', t)); } catch {} try { await deleteToken(messaging ||= getMessaging(app)); } catch {} }
+  localStorage.removeItem('ft-push');
+  if (say) { toast('Notifications are off for this device'); logAct('push.off', '', ''); }
+  renderPushPrompts();
+}
+// After sign-in: keep this device's token current (tokens change now and then).
+async function refreshPush() {
+  if (!S.email || !pushOn() || !await pushSupported()) { renderPushPrompts(); return; }
+  try { await savePushToken(await pushToken()); } catch (e) { console.warn('push refresh', e); }
+  renderPushPrompts();
+}
+// Ask the gateway to notify the right people about something this person just created.
+function notifyServer(kind, id) {
+  if (!PHOTO_API || !auth.currentUser) return;
+  auth.currentUser.getIdToken().then(idToken => fetch(PHOTO_API, { method: 'POST', body: JSON.stringify({ action: 'notify', kind, id, idToken }) }))
+    .then(r => r && r.json()).then(j => { if (j && j.error) console.warn('notify', j.error); }).catch(e => console.warn('notify', e));
+}
+async function renderPushPrompts() {
+  const ok = S.email && await pushSupported() || (IS_IOS && !IS_STANDALONE && S.email);
+  const blocked = 'Notification' in window && Notification.permission === 'denied';
+  document.querySelectorAll('[data-push-prompt]').forEach(el => {
+    const forAdmin = el.dataset.pushPrompt === 'admin';
+    el.hidden = !ok || pushOn() || (forAdmin && !S.isAdmin);
+    el.innerHTML = blocked ? `<span>Notifications are blocked for this app. Allow them in the phone or browser settings to hear about ${forAdmin ? 'new requests' : 'new announcements'}.</span>`
+      : `<span>${forAdmin ? 'Get a notification on this device when someone sends a request.' : 'Get a notification on this device when someone posts an announcement.'}</span>
+         <button class="btn accent small" data-pushon="1"><svg class="ico" aria-hidden="true"><use href="#i-ring"/></svg>Turn on notifications</button>`;
+  });
+}
+document.addEventListener('click', e => { if (e.target.closest('[data-pushon]')) enablePush(); });
+
 function confirmSignOut() {
-  const go = () => setPresence(false).finally(() => signOut(auth)).then(() => { setView('tree'); toast('Signed out'); });
+  const go = () => setPresence(false).then(() => disablePush(false)).finally(() => signOut(auth)).then(() => { setView('tree'); toast('Signed out'); });
   if (!S.isDevice) return go();
   formDialog({ title: 'Sign out of this device?', ok: 'Sign out', okClass: 'danger',
     html: '<p>You signed in without a Google account, so this device is your key. If you sign out, you will need to <strong>request access again</strong> and wait for the admin to accept you.</p>',
@@ -2027,6 +2103,7 @@ function toggleMenu() {
     ${S.myPersonId ? `<button class="btn" role="menuitem" data-m="profile"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg>My profile &amp; skills</button>` : ''}
     ${S.isAdmin ? `<button class="btn" role="menuitem" data-m="admin"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg>Admin desk</button>` : ''}
     <a class="btn" role="menuitem" href="guide/"><svg class="ico" aria-hidden="true"><use href="#i-help"/></svg>Help &amp; guides</a>
+    ${pushOn() ? `<button class="btn" role="menuitem" data-m="pushoff"><svg class="ico" aria-hidden="true"><use href="#i-ring"/></svg>Turn off notifications</button>` : `<button class="btn" role="menuitem" data-m="pushon"><svg class="ico" aria-hidden="true"><use href="#i-ring"/></svg>Turn on notifications</button>`}
     <button class="btn" role="menuitem" data-m="activity"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg>My activity</button>
     <button class="btn" role="menuitem" data-m="out"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg>Sign out</button>`;
   document.body.appendChild(m);
@@ -2034,7 +2111,7 @@ function toggleMenu() {
   chip.setAttribute('aria-expanded', 'true'); m.querySelector('button')?.focus();
   m.onclick = e => {
     const b = e.target.closest('[data-m]'); if (!b) return; m.remove();
-    ({ me: () => reveal(S.myPersonId), go: () => reveal(b.dataset.id), findme: findMyself, news: () => setView('news'), chat: () => setView('chat'), profile: () => editProfile(S.myPersonId), admin: () => setView('admin'), activity: showMyActivity,
+    ({ me: () => reveal(S.myPersonId), go: () => reveal(b.dataset.id), findme: findMyself, news: () => setView('news'), chat: () => setView('chat'), profile: () => editProfile(S.myPersonId), admin: () => setView('admin'), activity: showMyActivity, pushon: enablePush, pushoff: () => disablePush(true),
        out: confirmSignOut })[b.dataset.m]?.();
   };
 }
@@ -2065,6 +2142,7 @@ onSnapshot(collection(db, 'persons'), snap => {
     if (!/p=/.test(location.hash)) mergeSavedTree();
     const m = location.hash.match(/p=([\w-]+)/);
     update(root, true); hideSplash();
+    if (/view=/.test(location.hash)) setTimeout(() => dispatchEvent(new HashChangeEvent('hashchange')), 600);
     setTimeout(() => (m && S.persons.has(m[1])) ? reveal(m[1]) : focusOn(root, { k: innerWidth < 700 ? .72 : .95, fy: .8 }), 350);
   } else {
     for (const id of [...S.expanded]) if (!S.persons.has(id)) S.expanded.delete(id);

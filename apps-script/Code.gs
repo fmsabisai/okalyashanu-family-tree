@@ -12,6 +12,8 @@ const PROJECT   = 'okalyashanu-family-tree';
 const API_KEY   = 'AIzaSyBeu1kpzs00jU-noNPb7fvQXFA0cC1UgV4';
 const FS = 'https://firestore.googleapis.com/v1/projects/' + PROJECT + '/databases/(default)/documents/';
 const MAX_BYTES = 3 * 1024 * 1024;
+const APP_URL   = 'https://okalyashanu-family-tree.web.app/';
+const APP_NAME  = 'Okalyashanu Family Tree';
 
 function doPost(e) {
   try {
@@ -21,6 +23,7 @@ function doPost(e) {
       case 'upload': return out_(upload_(user, req));
       case 'get':    return out_(get_(user, req));
       case 'delete': return out_(remove_(user, req));
+      case 'notify': return out_(notify_(user, req));
       default:       return out_({ error: 'Unknown action' });
     }
   } catch (err) {
@@ -100,3 +103,90 @@ function remove_(user, req) {
   return { ok: true };
 }
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+/* ---------- push notifications ----------
+ * The app calls {action:'notify', kind, id} right after someone creates a request or an announcement.
+ * The script checks that the record exists, was made by the caller and is fresh, then sends a
+ * notification through Firebase Cloud Messaging to the right devices (pushTokens/{token}).
+ * It reads Firestore and calls FCM as the admin who deployed it (ScriptApp.getOAuthToken), which is
+ * why appsscript.json asks for the datastore and firebase.messaging scopes. Free on the Spark plan.
+ */
+function ownerHeaders_() { return { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'x-goog-user-project': PROJECT }; }
+function ownerGet_(path) {
+  const r = UrlFetchApp.fetch(FS + path, { headers: ownerHeaders_(), muteHttpExceptions: true });
+  return r.getResponseCode() === 200 ? JSON.parse(r.getContentText()) : null;
+}
+function ownerList_(col) {
+  const out = []; let page = '';
+  do {
+    const j = ownerGet_(col + '?pageSize=300' + (page ? '&pageToken=' + encodeURIComponent(page) : ''));
+    if (!j) break; (j.documents || []).forEach(function (d) { out.push(d); }); page = j.nextPageToken || '';
+  } while (page);
+  return out;
+}
+function idOf_(d) { return decodeURIComponent(d.name.split('/').pop()); }
+function str_(f, k) { return f && f[k] && f[k].stringValue !== undefined ? f[k].stringValue : ''; }
+function fresh_(f) { const t = f && f.createdAt && f.createdAt.timestampValue; return !!t && Date.now() - new Date(t).getTime() < 15 * 60 * 1000; }
+function cut_(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+function admins_() { return ownerList_('admins').map(idOf_); }
+function family_() { return admins_().concat(ownerList_('owners').map(idOf_)); }
+
+function notify_(user, req) {
+  const cache = CacheService.getScriptCache(), rk = 'n:' + user.email, n = Number(cache.get(rk) || 0);
+  if (n >= 20) throw new Error('Too many notifications. Please wait a while.');
+  cache.put(rk, String(n + 1), 3600);
+  const kind = String(req.kind || ''), id = String(req.id || '');
+  if (!/^[\w@.:+-]{1,200}$/.test(id)) throw new Error('Bad id');
+  const mine = id === user.email || id.indexOf(user.email + '__') === 0;
+  let to = [], title = '', body = '', link = APP_URL + '#view=admin', tag = kind;
+  const d = ownerGet_({ claim: 'claims/', help: 'helpRequests/', report: 'reports/', nomination: 'elderNominations/', announcement: 'announcements/' }[kind] + encodeURIComponent(id));
+  const f = d && d.fields;
+  if (!f || !fresh_(f)) return { ok: true, sent: 0, note: 'nothing new' };
+  if (kind === 'claim' && mine) {
+    to = admins_(); title = 'New request to join';
+    body = (str_(f, 'displayName') || 'A relative') + ' says “this is me”: ' + str_(f, 'personName') + '. Please verify.';
+  } else if (kind === 'help' && mine) {
+    to = admins_(); title = 'New offer to help';
+    body = (str_(f, 'helperName') || 'A relative') + ' wants to help ' + str_(f, 'personName') + '.';
+  } else if (kind === 'report' && str_(f, 'createdByEmail') === user.email) {
+    to = admins_(); title = 'Family news for the admin';
+    body = (str_(f, 'createdByName') || 'A relative') + (str_(f, 'personName') ? ' about ' + str_(f, 'personName') : '') + ': ' + cut_(str_(f, 'message'), 120);
+  } else if (kind === 'nomination' && mine) {
+    to = admins_(); title = 'New role recommendation';
+    body = (str_(f, 'byName') || 'A relative') + ' recommends ' + str_(f, 'personName') + '.';
+  } else if (kind === 'announcement' && str_(f, 'createdByEmail') === user.email) {
+    const all = f.audienceAll && f.audienceAll.booleanValue;
+    to = all ? family_() : ((f.audienceEmails && f.audienceEmails.arrayValue.values) || []).map(function (v) { return v.stringValue; }).concat(admins_());
+    title = '📅 ' + cut_(str_(f, 'title'), 60);
+    body = [str_(f, 'date'), str_(f, 'time'), str_(f, 'location')].filter(String).join(' · ') + (str_(f, 'createdByName') ? ' — from ' + str_(f, 'createdByName') : '');
+    link = APP_URL + '#view=news'; tag = 'ann-' + id;
+  } else {
+    throw new Error('Not allowed');
+  }
+  const want = {}; to.forEach(function (e) { if (e && e !== user.email) want[e] = true; });
+  const tokens = ownerList_('pushTokens').filter(function (t) { return want[str_(t.fields, 'email')]; }).map(idOf_);
+  if (!tokens.length) return { ok: true, sent: 0 };
+  const url = 'https://fcm.googleapis.com/v1/projects/' + PROJECT + '/messages:send', h = ownerHeaders_();
+  const res = UrlFetchApp.fetchAll(tokens.map(function (t) {
+    return { url: url, method: 'post', contentType: 'application/json', headers: h, muteHttpExceptions: true,
+      payload: JSON.stringify({ message: { token: t, data: { title: cut_(title, 100), body: cut_(body, 220), link: link, tag: tag, app: APP_NAME },
+        webpush: { headers: { Urgency: 'high', TTL: '86400' }, fcm_options: { link: link } } } }) };
+  }));
+  let sent = 0;
+  res.forEach(function (r, i) {
+    const c = r.getResponseCode();
+    if (c === 200) sent++;
+    else if (c === 404 || /UNREGISTERED|registration-token-not-registered|INVALID_ARGUMENT/.test(r.getContentText()))
+      UrlFetchApp.fetch(FS + 'pushTokens/' + encodeURIComponent(tokens[i]), { method: 'delete', headers: h, muteHttpExceptions: true });
+    else console.warn('FCM ' + c + ' ' + r.getContentText().slice(0, 300));
+  });
+  return { ok: true, sent: sent };
+}
+
+// Run once from the editor (Run ▶ testSetup) after deploying: checks Firestore and FCM access.
+function testSetup() {
+  console.log('admins: ' + admins_().length + ', devices with notifications: ' + ownerList_('pushTokens').length);
+  const r = UrlFetchApp.fetch('https://fcm.googleapis.com/v1/projects/' + PROJECT + '/messages:send', { method: 'post', contentType: 'application/json', headers: ownerHeaders_(), muteHttpExceptions: true,
+    payload: JSON.stringify({ validate_only: true, message: { topic: 'setup-check', data: { t: '1' } } }) });
+  console.log('FCM check: ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 200));
+}
