@@ -2285,7 +2285,7 @@ function chatButton(pid, cls = 'small') {
 
 function setView(v) {
   if (v === 'admin' && !hasDesk()) v = 'tree';
-  S.view = v;
+  S.view = v; document.body.dataset.view = v;
   document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.dataset.view === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   ['tree', 'people', 'chat', 'news', 'admin'].forEach(k => { $('#view-' + k).hidden = k !== v; });
   scrollTo(0, 0);

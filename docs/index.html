@@ -97,11 +97,6 @@
         <button class="nav-btn" data-view="news"><svg class="ico" aria-hidden="true"><use href="#i-calendar"/></svg><span>Events</span><i class="nbadge" id="news-badge" hidden></i></button>
         <button class="nav-btn" data-view="admin" id="nav-admin" hidden><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg><span>Admin</span><i class="nbadge" id="admin-badge" hidden></i></button>
       </nav>
-      <div class="search">
-        <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
-        <input id="q" type="search" placeholder="Search names" autocomplete="off" role="combobox" aria-label="Search family members by name" aria-controls="search-results" aria-expanded="false" aria-autocomplete="list">
-        <ul id="search-results" class="results" role="listbox" hidden></ul>
-      </div>
       <div class="tools" role="group" aria-label="Display settings">
         <button id="text-dec" class="tbtn" aria-label="Smaller text">A−</button>
         <button id="text-inc" class="tbtn" aria-label="Larger text">A+</button>
@@ -111,6 +106,16 @@
       <div id="account"></div>
     </div>
   </header>
+  <section class="searchband" role="search" aria-label="Search for a relative">
+    <div class="searchband-in">
+      <label class="sb-title" for="q">Search for a Relative</label>
+      <div class="search big">
+        <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="q" type="search" placeholder="Type a name, e.g. a first name or surname" autocomplete="off" enterkeyhint="search" role="combobox" aria-controls="search-results" aria-expanded="false" aria-autocomplete="list">
+        <ul id="search-results" class="results" role="listbox" hidden></ul>
+      </div>
+    </div>
+  </section>
 
   <main id="main">
     <section id="view-tree" class="view" aria-label="Overview">

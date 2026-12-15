@@ -667,3 +667,25 @@ dialog { max-height: calc(100svh - 20px - var(--sat) - var(--sab)); max-width: c
 .field.switch label { margin: 0; font-weight: 600; }
 .svc-list { margin: 4px 0 8px 6px; }
 #give-who { flex: 1; min-width: 0; }
+
+/* big "Search for a Relative" band under the header */
+.searchband { background: linear-gradient(180deg, var(--accent-soft), var(--bg)); border-bottom: 1px solid var(--line); padding: 18px max(16px, var(--sar, 0px)) 20px max(16px, var(--sal, 0px)); }
+body[data-view="chat"] .searchband { display: none; }
+.searchband-in { max-width: 1200px; margin: 0 auto; }
+.sb-title { display: block; margin: 0 0 8px 4px; font-size: 1.15rem; font-weight: 800; color: var(--ink); letter-spacing: -.01em; }
+.search.big { max-width: none; width: 100%; margin: 0; flex: none; order: 0; flex-basis: auto; min-width: 0; }
+.search.big .ico { left: 20px; width: 26px; height: 26px; color: var(--accent); }
+.search.big input { height: 64px; padding: 0 20px 0 60px; font-size: 1.2rem; border: 2px solid var(--accent); border-radius: 16px; background: #fff; color: var(--ink); box-shadow: 0 6px 20px rgba(0,0,0,.08); }
+.search.big input::placeholder { color: var(--muted); opacity: 1; }
+.search.big input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft), 0 6px 20px rgba(0,0,0,.1); background: #fff; color: var(--ink); }
+.search.big .results { top: calc(100% + 8px); max-height: min(60vh, 460px); overflow-y: auto; border-radius: 14px; box-shadow: 0 14px 40px rgba(0,0,0,.18); }
+.search.big .results li { padding: 10px 12px; }
+.search.big .results .r-name { font-size: 1.05rem; }
+@media (max-width: 640px) {
+  .searchband { padding-top: 12px; padding-bottom: 14px; }
+  .sb-title { font-size: 1.05rem; }
+  .search.big input { height: 56px; font-size: 1.1rem; padding-left: 52px; }
+  .search.big .ico { left: 16px; width: 22px; height: 22px; }
+}
+html.hc .searchband { background: #fff; }
+html.hc .search.big input { border-color: #000; }
