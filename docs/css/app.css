@@ -652,3 +652,18 @@ dialog { max-height: calc(100svh - 20px - var(--sat) - var(--sab)); max-width: c
 .sug.opt:has(input:checked) { border-color: var(--gold, #c9a227); background: var(--gold-soft); }
 .marks { margin-left: 6px; font-weight: 800; letter-spacing: 2px; color: var(--success, #1f7a3a); }
 .sug > .btn, .sug > .badge { flex: none; white-space: nowrap; }
+
+/* hover card on tree nodes */
+.node-tip { position: fixed; z-index: 60; pointer-events: none; display: grid; gap: 2px; max-width: 280px; padding: 8px 12px; border-radius: 10px; background: #1d1d1f; color: #fff; font-size: .85rem; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+.node-tip span { opacity: .82; }
+.node-tip .nt-mar.on { opacity: 1; color: #ffd76a; font-weight: 600; }
+/* on/off switch (married) */
+.field.switch { display: flex; align-items: center; gap: 10px; }
+.field.switch input { appearance: none; -webkit-appearance: none; width: 46px; height: 26px; border-radius: 999px; background: #c9c9cf; position: relative; cursor: pointer; transition: background .2s; flex: none; margin: 0; }
+.field.switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .2s; }
+.field.switch input:checked { background: var(--success, #1f7a3a); }
+.field.switch input:checked::after { transform: translateX(20px); }
+.field.switch input:focus-visible { outline: 3px solid var(--gold, #c9a227); outline-offset: 2px; }
+.field.switch label { margin: 0; font-weight: 600; }
+.svc-list { margin: 4px 0 8px 6px; }
+#give-who { flex: 1; min-width: 0; }

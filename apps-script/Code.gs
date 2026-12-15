@@ -129,6 +129,14 @@ function str_(f, k) { return f && f[k] && f[k].stringValue !== undefined ? f[k].
 function fresh_(f) { const t = f && f.createdAt && f.createdAt.timestampValue; return !!t && Date.now() - new Date(t).getTime() < 15 * 60 * 1000; }
 function cut_(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 function admins_() { return ownerList_('admins').map(idOf_); }
+function staffWith_(k) {
+  return ownerList_('staff').filter(function (d) {
+    const v = (d.fields && d.fields.perms && d.fields.perms.arrayValue && d.fields.perms.arrayValue.values) || [];
+    return v.some(function (x) { return x.stringValue === k; });
+  }).map(idOf_);
+}
+function overall_() { return ownerList_('admins').filter(function (d) { return !(d.fields && d.fields.grantedBy); }).map(idOf_); }
+function allowed_(email, k) { return admins_().indexOf(email) >= 0 || staffWith_(k).indexOf(email) >= 0; }
 function family_() { return admins_().concat(ownerList_('owners').map(idOf_)); }
 
 function notify_(user, req) {
@@ -140,22 +148,23 @@ function notify_(user, req) {
   const mine = id === user.email || id.indexOf(user.email + '__') === 0;
   let to = [], title = '', body = '', link = APP_URL + '#view=admin', tag = kind;
   if (kind === 'approved') return approved_(user, id);
-  const d = ownerGet_({ claim: 'claims/', help: 'helpRequests/', report: 'reports/', nomination: 'elderNominations/', announcement: 'announcements/', broadcast: 'broadcasts/' }[kind] + encodeURIComponent(id));
+  if (kind === 'granted') return granted_(user, id);
+  const d = ownerGet_({ claim: 'claims/', help: 'helpRequests/', report: 'reports/', nomination: 'elderNominations/', announcement: 'announcements/', broadcast: 'broadcasts/', rolereq: 'roleRequests/' }[kind] + encodeURIComponent(id));
   const f = d && d.fields;
   if (!f || !fresh_(f)) return { ok: true, sent: 0, note: 'nothing new' };
   if (kind === 'claim' && mine) {
-    to = admins_(); title = 'New request to join';
+    to = admins_().concat(staffWith_('requests')); title = 'New request to join';
     body = (str_(f, 'displayName') || 'A relative') + (str_(f, 'personName') ? ' says “this is me”: ' + str_(f, 'personName') + '.'
       : str_(f, 'parentName') ? ' asks to be added to the tree as a child of ' + str_(f, 'parentName') + '.'
       : ' asks for access' + (str_(f, 'motherName') ? ' (mother: ' + str_(f, 'motherName') + ')' : '') + '.') + ' Please verify.';
   } else if (kind === 'help' && mine) {
-    to = admins_(); title = 'New offer to help';
+    to = admins_().concat(staffWith_('requests')); title = 'New offer to help';
     body = (str_(f, 'helperName') || 'A relative') + ' wants to help ' + str_(f, 'personName') + '.';
   } else if (kind === 'report' && str_(f, 'createdByEmail') === user.email) {
-    to = admins_(); title = 'Family news for the admin';
+    to = admins_().concat(staffWith_('news')); title = 'Family news for the admin';
     body = (str_(f, 'createdByName') || 'A relative') + (str_(f, 'personName') ? ' about ' + str_(f, 'personName') : '') + ': ' + cut_(str_(f, 'message'), 120);
   } else if (kind === 'nomination' && mine) {
-    to = admins_(); title = 'New role recommendation';
+    to = admins_().concat(staffWith_('roles')); title = 'New role recommendation';
     body = (str_(f, 'byName') || 'A relative') + ' recommends ' + str_(f, 'personName') + '.';
   } else if (kind === 'announcement' && str_(f, 'createdByEmail') === user.email) {
     const all = f.audienceAll && f.audienceAll.booleanValue;
@@ -163,10 +172,13 @@ function notify_(user, req) {
     title = '📅 ' + cut_(str_(f, 'title'), 60);
     body = [str_(f, 'date'), str_(f, 'time'), str_(f, 'location')].filter(String).join(' · ') + (str_(f, 'createdByName') ? ' — from ' + str_(f, 'createdByName') : '');
     link = APP_URL + '#view=news'; tag = 'ann-' + id;
-  } else if (kind === 'broadcast' && str_(f, 'createdByEmail') === user.email && admins_().indexOf(user.email) >= 0) {
+  } else if (kind === 'broadcast' && str_(f, 'createdByEmail') === user.email && allowed_(user.email, 'broadcast')) {
     to = ownerList_('pushTokens').map(function (t) { return str_(t.fields, 'email'); });
     title = '📣 ' + cut_(str_(f, 'title') || appName_(), 60); body = cut_(str_(f, 'body'), 220);
     link = APP_URL; tag = 'bc-' + id;
+  } else if (kind === 'rolereq' && mine) {
+    to = overall_(); title = 'Request for an admin role';
+    body = (str_(f, 'displayName') || 'A relative') + ' asks for ' + (f.full && f.full.booleanValue ? 'full admin access' : 'some admin services') + '.';
   } else {
     throw new Error('Not allowed');
   }
@@ -175,7 +187,7 @@ function notify_(user, req) {
 
 // The admin accepted someone: tell that person (on every device they turned notifications on).
 function approved_(user, id) {
-  if (admins_().indexOf(user.email) < 0) throw new Error('Not allowed');
+  if (!allowed_(user.email, 'requests')) throw new Error('Not allowed');
   const o = ownerGet_('owners/' + encodeURIComponent(id)), f = o && o.fields;
   const t = f && f.assignedAt && f.assignedAt.timestampValue;
   if (!t || Date.now() - new Date(t).getTime() > 15 * 60 * 1000) return { ok: true, sent: 0, note: 'nothing new' };
@@ -186,6 +198,15 @@ function approved_(user, id) {
 function appName_() {
   const d = ownerGet_('settings/app'), n = d && d.fields ? str_(d.fields, 'appName') : '';
   return n ? (/family|tree/i.test(n) ? n : n + ' Family Tree') : APP_NAME;
+}
+
+// An overall admin gave someone a role: tell them.
+function granted_(user, id) {
+  if (overall_().indexOf(user.email) < 0) throw new Error('Not allowed');
+  const s = ownerGet_('staff/' + encodeURIComponent(id)), a = ownerGet_('admins/' + encodeURIComponent(id));
+  const f = (s && s.fields) || (a && a.fields), t = f && f.grantedAt && f.grantedAt.timestampValue;
+  if (!t || Date.now() - new Date(t).getTime() > 15 * 60 * 1000) return { ok: true, sent: 0, note: 'nothing new' };
+  return push_([id], '', '🛡️ You have a new role', s && s.fields ? 'You can now help run the ' + appName_() + ' app. Open the Admin desk.' : 'You now have full admin access in the ' + appName_() + ' app.', APP_URL + '#view=admin', 'granted');
 }
 
 function push_(to, exclude, title, body, link, tag) {

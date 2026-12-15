@@ -18,60 +18,84 @@ service cloud.firestore {
     // "Onkungulu Yezimo": trusted family-knowledge keepers approved by the admin. They may add and
     // edit any person (names, children, deceased details), profiles and photos. Deleting stays admin-only.
     function isElder() { return signedIn() && exists(/databases/$(db)/documents/elders/$(email())); }
-    function isEditor() { return isAdmin() || isElder(); }
+    // Admin helpers: an overall admin (an /admins doc without grantedBy, set up from the console) can give a
+    // verified member full admin access (/admins doc with grantedBy) or selected services (/staff/{email}.perms).
+    function isOverall() { return isAdmin() && !('grantedBy' in get(/databases/$(db)/documents/admins/$(email())).data); }
+    function can(p) { return isAdmin() || (signedIn() && exists(/databases/$(db)/documents/staff/$(email()))
+                         && p in get(/databases/$(db)/documents/staff/$(email())).data.perms); }
+    function isEditor() { return isAdmin() || isElder() || can('tree'); }
     // A member manages their own node, plus any node the admin approved them to help.
     function manages(id) { return hasLink() && (link().personId == id
                                  || (('helps' in link()) && id in link().helps)); }
     function str(v, max) { return v is string && v.size() <= max; }
-    function validPerson(d) { return str(d.name, 80) && d.name.size() > 0 && (!('note' in d) || str(d.note, 500)); }
+    function validPerson(d) { return str(d.name, 80) && d.name.size() > 0 && (!('note' in d) || str(d.note, 500))
+                                 && (!('spouse' in d) || str(d.spouse, 80)) && (!('married' in d) || d.married is bool); }
 
     // ---------- family members ----------
     match /persons/{pid} {
       allow read: if true;
       // Members add children only under a node they manage.
-      allow create: if isEditor() || (
+      allow create: if isEditor() || can('requests') || (
             manages(request.resource.data.parentId)
-         && request.resource.data.keys().hasOnly(['name','note','parentId','order','createdAt','createdBy','updatedAt','updatedBy'])
+         && request.resource.data.keys().hasOnly(['name','note','married','spouse','parentId','order','createdAt','createdBy','updatedAt','updatedBy'])
          && validPerson(request.resource.data));
       // Members edit only the children of a node they manage (name + note). Deceased details: admin only.
       allow update: if isEditor() || (
             (manages(resource.data.parentId) || manages(pid))
-         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','note','updatedAt','updatedBy'])
+         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','note','married','spouse','updatedAt','updatedBy'])
          && validPerson(request.resource.data));
       allow delete: if isAdmin();
     }
 
     match /elders/{e} {
       allow read: if signedIn() && (e == email() || isAdmin() || isMember());
-      allow write: if isAdmin();
+      allow write: if can('roles');
     }
     // Recommendations of a relative to become Onkungulu Yezimo; the admin decides.
     match /elderNominations/{nid} {
-      allow read: if isAdmin() || (signedIn() && resource.data.byEmail == email());
+      allow read: if can('roles') || (signedIn() && resource.data.byEmail == email());
       allow create: if isMember()
          && request.resource.data.byEmail == email()
          && nid == email() + '__' + request.resource.data.personId
          && request.resource.data.keys().hasOnly(['personId','personName','reason','byEmail','byName','byPersonId','createdAt'])
          && request.resource.data.personId is string
          && str(request.resource.data.reason, 1000) && request.resource.data.reason.size() > 0;
-      allow delete: if isAdmin() || (signedIn() && resource.data.byEmail == email());
+      allow delete: if can('roles') || (signedIn() && resource.data.byEmail == email());
     }
 
     match /admins/{e} {
-      allow read: if signedIn() && e == email();
-      allow write: if false;
+      allow read: if signedIn() && (e == email() || isOverall());
+      allow create, update: if isOverall() && request.resource.data.keys().hasOnly(['name','grantedBy','grantedAt'])
+         && request.resource.data.grantedBy == email() && str(request.resource.data.name, 120);
+      allow delete: if isOverall() && ('grantedBy' in resource.data) && e != email();
+    }
+    match /staff/{e} {
+      allow read: if signedIn() && (e == email() || isOverall());
+      allow create, update: if isOverall() && request.resource.data.keys().hasOnly(['perms','name','grantedBy','grantedAt'])
+         && request.resource.data.perms is list && request.resource.data.perms.size() <= 12
+         && request.resource.data.grantedBy == email() && str(request.resource.data.name, 120);
+      allow delete: if isOverall();
+    }
+    // Requests by a verified member for an admin role; only an overall admin decides.
+    match /roleRequests/{e} {
+      allow read: if signedIn() && (e == email() || isOverall());
+      allow create, update: if isMember() && e == email()
+         && request.resource.data.keys().hasOnly(['full','perms','reason','displayName','personId','personName','createdAt'])
+         && request.resource.data.full is bool && request.resource.data.perms is list && request.resource.data.perms.size() <= 12
+         && str(request.resource.data.reason, 500) && str(request.resource.data.displayName, 120) && str(request.resource.data.personName, 120);
+      allow delete: if signedIn() && (e == email() || isOverall());
     }
 
     // Google account -> person link (+ approved "helps"). Verified members can read the directory
     // (needed to invite family to events). Only the admin assigns.
     match /owners/{e} {
-      allow read: if signedIn() && (e == email() || isAdmin() || isMember());
-      allow write: if isAdmin();
+      allow read: if signedIn() && (e == email() || can('requests') || can('members') || isMember());
+      allow write: if can('requests') || can('members');
     }
 
     // "This is me" requests.
     match /claims/{e} {
-      allow read: if signedIn() && (e == email() || isAdmin());
+      allow read: if signedIn() && (e == email() || can('requests'));
       allow create, update: if signedIn() && e == email()
          && request.resource.data.keys().hasOnly(['personId','personName','displayName','message','motherName','descendants','joinNew','parentId','parentName','lineage','children','chain','createdAt'])
          && request.resource.data.personId is string
@@ -85,23 +109,23 @@ service cloud.firestore {
          && (!('joinNew' in request.resource.data) || request.resource.data.joinNew is bool)
          && (!('children' in request.resource.data) || (request.resource.data.children is list && request.resource.data.children.size() <= 30))
          && (!('chain' in request.resource.data) || (request.resource.data.chain is list && request.resource.data.chain.size() <= 20));
-      allow delete: if signedIn() && (e == email() || isAdmin());
+      allow delete: if signedIn() && (e == email() || can('requests'));
     }
 
     // Requests by a verified member to help another person's branch.
     match /helpRequests/{rid} {
-      allow read: if isAdmin() || (signedIn() && resource.data.helperEmail == email());
+      allow read: if can('requests') || (signedIn() && resource.data.helperEmail == email());
       allow create: if isMember()
          && request.resource.data.helperEmail == email()
          && rid == email() + '__' + request.resource.data.personId
          && request.resource.data.keys().hasOnly(['helperEmail','helperName','helperPersonId','personId','personName','reason','createdAt'])
          && str(request.resource.data.reason, 500);
-      allow delete: if isAdmin() || (signedIn() && resource.data.helperEmail == email());
+      allow delete: if can('requests') || (signedIn() && resource.data.helperEmail == email());
     }
 
     // Family announcements (weddings, baptisms, confirmations, ...).
     match /announcements/{aid} {
-      allow read: if isAdmin() || (isMember() && (
+      allow read: if can('events') || (isMember() && (
             resource.data.audienceAll == true
          || email() in resource.data.audienceEmails
          || resource.data.createdByEmail == email()));
@@ -111,14 +135,14 @@ service cloud.firestore {
          && str(request.resource.data.details, 3000)
          && request.resource.data.audienceAll is bool
          && request.resource.data.audienceEmails is list;
-      allow update: if isAdmin() || (signedIn() && resource.data.createdByEmail == email()
+      allow update: if can('events') || (signedIn() && resource.data.createdByEmail == email()
          && request.resource.data.createdByEmail == resource.data.createdByEmail);
-      allow delete: if isAdmin() || (signedIn() && resource.data.createdByEmail == email());
+      allow delete: if can('events') || (signedIn() && resource.data.createdByEmail == email());
     }
 
     // Activity log: append-only. Everyone writes only their own entries; the admin reads all, members read their own.
     match /activity/{id} {
-      allow read: if isAdmin() || (signedIn() && resource.data.by == email());
+      allow read: if can('activity') || (signedIn() && resource.data.by == email());
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly(['by', 'byName', 'byPersonId', 'role', 'action', 'personId', 'personName', 'details', 'at'])
         && request.resource.data.by == email() && request.resource.data.at == request.time
@@ -134,13 +158,13 @@ service cloud.firestore {
 
     // News / updates shared with the admin (new births, marriages, deaths, corrections...).
     match /reports/{rid} {
-      allow read: if isAdmin() || (signedIn() && resource.data.createdByEmail == email());
+      allow read: if can('news') || (signedIn() && resource.data.createdByEmail == email());
       allow create: if signedIn()
          && request.resource.data.createdByEmail == email()
          && request.resource.data.status == 'new'
          && str(request.resource.data.message, 3000) && request.resource.data.message.size() > 0
          && request.resource.data.keys().hasOnly(['type','personId','personName','message','createdByEmail','createdByName','status','createdAt']);
-      allow update, delete: if isAdmin();
+      allow update, delete: if can('news');
     }
 
     // Small avatar thumbnails (full photos live privately in the admin's Google Drive).
@@ -184,12 +208,16 @@ service cloud.firestore {
     }
     // Devices that turned on notifications: the token is the id. Only the owner may write or remove it; nobody
     // reads the list from the app (the photo gateway reads it as the admin to send notifications).
-    // App-wide settings chosen by the admin: the app's name and icon (a small data: image).
+    // App-wide settings: role name, family name, slogan, app name (settings/app) and app icon (settings/icon).
     match /settings/{sid} {
       allow read: if true;
-      allow write: if isAdmin() && (
-        (sid == 'app' && request.resource.data.keys().hasOnly(['appName','updatedAt','updatedBy'])
-           && str(request.resource.data.appName, 40) && request.resource.data.appName.size() > 0)
+      allow write: if can('settings') && (
+        (sid == 'app' && request.resource.data.keys().hasOnly(['elderTitle','familyName','sloganShort','sloganFull','appName','updatedAt','updatedBy'])
+           && (!('elderTitle' in request.resource.data) || (str(request.resource.data.elderTitle, 40) && request.resource.data.elderTitle.size() > 0))
+           && (!('familyName' in request.resource.data) || str(request.resource.data.familyName, 60))
+           && (!('sloganShort' in request.resource.data) || str(request.resource.data.sloganShort, 80))
+           && (!('sloganFull' in request.resource.data) || str(request.resource.data.sloganFull, 1500))
+           && (!('appName' in request.resource.data) || (str(request.resource.data.appName, 40) && request.resource.data.appName.size() > 0)))
         || (sid == 'icon' && request.resource.data.keys().hasOnly(['data','updatedAt','updatedBy'])
            && str(request.resource.data.data, 450000)
            && (request.resource.data.data == '' || request.resource.data.data.matches('data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+'))));
@@ -197,10 +225,10 @@ service cloud.firestore {
     // Announcements from the admin to everyone (also sent as a push notification).
     match /broadcasts/{id} {
       allow read: if signedIn();
-      allow create: if isAdmin() && request.resource.data.keys().hasOnly(['title','body','createdByEmail','createdByName','createdAt'])
+      allow create: if can('broadcast') && request.resource.data.keys().hasOnly(['title','body','createdByEmail','createdByName','createdAt'])
          && str(request.resource.data.title, 60) && str(request.resource.data.body, 300) && request.resource.data.body.size() > 0
          && str(request.resource.data.createdByName, 80) && request.resource.data.createdByEmail == email();
-      allow delete: if isAdmin();
+      allow delete: if can('broadcast');
     }
     match /pushTokens/{t} {
       allow create, update: if signedIn() && request.resource.data.email == email()

@@ -26,7 +26,7 @@ const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Windhoek'
 const S = { activity: [],
   persons: new Map(), kids: new Map(), depth: new Map(), rootId: null,
   expanded: new Set(), selected: null, pos: new Map(), tab: 'tree', firstRender: true, view: 'tree',
-  user: null, email: null, isAdmin: false, myPersonId: null, helps: [], myClaim: null, ownerReady: false,
+  user: null, email: null, isAdmin: false, isOverall: false, perms: new Set(), roleReqs: [], staff: [], adminsList: [], myRoleReq: null, myPersonId: null, helps: [], myClaim: null, ownerReady: false,
   thumbs: new Map(), fullPhotos: new Map(),
   members: [], annParts: {}, ann: new Map(), myReports: [], myHelpReqs: [],
   claims: [], helpReqs: [], reports: [], profiles: new Map(), vols: [], stats: {}, isElder: false, elders: new Map(), noms: [], myNoms: [],
@@ -59,7 +59,10 @@ function dotHTML(id) {
 /* ================= permissions (mirror firestore.rules) ================= */
 const isMember = () => !!S.myPersonId;
 const manages = id => !!id && (S.myPersonId === id || S.helps.includes(id));
-const isEditor = () => S.isAdmin || S.isElder;        // admin or approved Onkungulu Yezimo
+const isEditor = () => S.isAdmin || S.isElder || can('tree');
+// Admin services that the overall admin can give to a member (or full admin access).
+function can(k) { return !!S.isAdmin || !!(S.perms && S.perms.has(k)); }
+function hasDesk() { return !!S.isAdmin || !!(S.perms && S.perms.size); }        // admin or approved Onkungulu Yezimo
 const canAddChild = id => isEditor() || manages(id);
 const canEdit = id => isEditor() || manages(id) || manages(P(id)?.parentId);
 const canPhoto = id => isEditor() || manages(id) || manages(P(id)?.parentId);
@@ -198,11 +201,13 @@ function drawTree(sourceId, animate = true) {
   leaf.exit().transition().duration(dur * .5).attr('transform', () => { const o = src || { x: 0, y: 0 }; return `translate(${o.x},${o.y - ST - HH}) scale(0)`; }).remove();
 
   // millet heads
-  const node = gNodes.selectAll('g.node').data(nodes, d => d.data);
+  hideTip(); const node = gNodes.selectAll('g.node').data(nodes, d => d.data);
   const enter = node.enter().append('g').attr('class', 'node grow').attr('tabindex', 0).attr('role', 'button')
     .attr('transform', d => { const o = (d.parent && S.pos.get(d.parent.data)) || srcOld || scrPos(d); return `translate(${o.x},${o.y}) scale(.3)`; })
     .attr('opacity', 0)
-    .on('click', (e, d) => onNodeActivate(d.data, e))
+    .on('click', (e, d) => { hideTip(); onNodeActivate(d.data, e); })
+    .on('mouseenter', (e, d) => showTip(d.data, e)).on('mousemove', e => moveTip(e)).on('mouseleave', hideTip)
+    .on('focus', (e, d) => showTip(d.data, e)).on('blur', hideTip)
     .on('keydown', (e, d) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNodeActivate(d.data, e); } });
   enter.append('ellipse').attr('class', 'glow').attr('fill', 'url(#mGlow)');
   enter.append('path').attr('class', 'stalk');
@@ -411,6 +416,22 @@ addEventListener('hashchange', () => {
 });
 function renderBranch() { if (!S.rootId) return; update(null, false); if (S.tab === 'list') renderOutline(); }
 
+/* ----- hover card on a node: name, generation, marital status ----- */
+const maritalText = p => p.married ? (p.spouse ? `Married to ${p.spouse}` : 'Married') : p.married === false ? 'Not married' : 'Marital status not recorded';
+const nodeTip = Object.assign(document.createElement('div'), { className: 'node-tip', hidden: true }); nodeTip.setAttribute('role', 'tooltip'); document.body.appendChild(nodeTip);
+function showTip(id, e) {
+  const p = P(id); if (!p || (e.type === 'mouseenter' && matchMedia('(hover: none)').matches)) return;
+  nodeTip.innerHTML = `<strong>${p.deceased ? '† ' : ''}${esc(p.name)}</strong><span>Generation ${(S.depth.get(id) || 0) + 1}${childIds(id).length ? ' · ' + plural(childIds(id).length, 'child') : ''}</span>
+    <span class="nt-mar${p.married ? ' on' : ''}">${p.married ? '💍 ' : ''}${esc(maritalText(p))}</span>`;
+  nodeTip.hidden = false; moveTip(e);
+}
+function moveTip(e) {
+  if (nodeTip.hidden) return;
+  let x, y; if (e.clientX !== undefined && e.type !== 'focus') { x = e.clientX + 16; y = e.clientY + 18; } else { const r = e.target.getBoundingClientRect(); x = r.right + 8; y = r.top; }
+  nodeTip.style.left = Math.max(8, Math.min(x, innerWidth - nodeTip.offsetWidth - 8)) + 'px';
+  nodeTip.style.top = Math.max(8, Math.min(y, innerHeight - nodeTip.offsetHeight - 8)) + 'px';
+}
+function hideTip() { nodeTip.hidden = true; }
 /* ----- line of descent: the person, child of their parent, child of … down to generation 1 ----- */
 function descentHTML(id) {
   const line = [id, ...ancestors(id).slice().reverse()], g = x => (S.depth.get(x) || 0) + 1;
@@ -520,6 +541,7 @@ function openPanel(id) {
       <p class="p-meta">Generation ${gen + 1} · ${plural(kids.length, 'child')} · ${desc} descendant${desc === 1 ? '' : 's'}</p>
       <div class="p-tags">
         ${dead ? '<span class="p-tag mem">† In loving memory</span>' : ''}
+        ${p.married ? `<span class="p-tag">💍 ${esc(maritalText(p))}</span>` : ''}
         ${me ? '<span class="p-tag gold">This is you</span>' : ''}
         ${S.myPersonId && S.myPersonId === p.parentId ? '<span class="p-tag gold">Your child</span>' : ''}
         ${helping ? '<span class="p-tag gold">You are helping</span>' : ''}
@@ -561,11 +583,13 @@ function openPanel(id) {
   if (isMember() && !manages(id) && !dead && !myHelpReq) h += btn('help', 'ghost', 'i-help', 'Help this person');
   if (S.user) h += btn('report', 'ghost', 'i-share', 'Share news about this person');
   if (isMember() && !dead && !isElderPerson(id) && !myNomination(id) && id !== S.myPersonId) h += btn('elder', 'ghost', 'i-people', 'Recommend as Onkungulu Yezimo');
+  if (isEditor() && id !== S.rootId) h += btn('move', 'ghost', 'i-up', 'Move to another parent');
+  if (isEditor() && kids.length > 1) h += btn('movekids', 'ghost', 'i-up', 'Move some children');
+  if (can('requests') || can('members')) h += btn('link', 'ghost', 'i-link', 'Link Google account');
+  if (can('activity')) h += btn('actlog', 'ghost', 'i-list', 'Activity log');
+  if (can('roles') && !dead && !isElderPerson(id)) h += btn('makeelder', 'ghost', 'i-people', 'Make Onkungulu Yezimo');
+  if (can('roles') && isElderPerson(id)) h += btn('unelder', 'ghost', 'i-people', 'Remove Onkungulu Yezimo role');
   if (S.isAdmin) {
-    h += btn('link', 'ghost', 'i-link', 'Link Google account');
-    h += btn('actlog', 'ghost', 'i-list', 'Activity log');
-    if (!dead && !isElderPerson(id)) h += btn('makeelder', 'ghost', 'i-people', 'Make Onkungulu Yezimo');
-    if (isElderPerson(id)) h += btn('unelder', 'ghost', 'i-people', 'Remove Onkungulu Yezimo role');
     if (id !== S.rootId) h += btn('delete', 'danger', 'i-trash', 'Delete');
   }
   h += '</div>';
@@ -597,7 +621,7 @@ $('#panel').addEventListener('click', e => {
   if (ph) return pickPhoto(ph.dataset.photo);
   if (go) return reveal(go.dataset.go);
   if (!act) return;
-  ({ add: () => addChild(id), edit: () => editPerson(id), center: () => { openBranch(id); }, sharelink: () => sharePerson(id),
+  ({ add: () => addChild(id), edit: () => editPerson(id), move: () => moveDialog(id, false), movekids: () => moveDialog(id, true), center: () => { openBranch(id); }, sharelink: () => sharePerson(id),
      claim: () => claimPerson(id), link: () => linkAccount(id), delete: () => deletePerson(id),
      help: () => offerHelp(id), actlog: () => showPersonActivity(id), report: () => shareNews(id), photo: () => pickPhoto(id), rmphoto: () => removePhoto(id), profile: () => editProfile(id), elder: () => recommendElder(id),
      makeelder: () => approveElder(id).catch(e => toast(friendlyError(e), true)),
@@ -664,9 +688,10 @@ function editPerson(id) {
   const p = P(id);
   const fields = [{ name: 'name', label: 'Full name', value: p.name, required: true, max: 80 },
                   { name: 'note', label: 'Notes (optional)', type: 'textarea', value: p.note || '' }];
-  let after = '';
+  let after = `<div class="field switch"><input id="f-married" name="married" type="checkbox" role="switch" ${p.married ? 'checked' : ''}><label for="f-married">Married</label></div>
+      <div id="sp-wrap" ${p.married ? '' : 'hidden'}>${field({ name: 'spouse', label: 'Husband’s or wife’s full name', value: p.spouse || '', max: 80 })}</div>`;
   if (isEditor()) {
-    after = `<div class="field check"><input id="f-deceased" name="deceased" type="checkbox" ${p.deceased ? 'checked' : ''}>
+    after += `<div class="field check"><input id="f-deceased" name="deceased" type="checkbox" ${p.deceased ? 'checked' : ''}>
         <label for="f-deceased">† This person has passed away</label></div>
       <div class="memorial-fields" id="mem-fields" ${p.deceased ? '' : 'hidden'}>
         <div class="field-row">${field({ name: 'deathDate', label: 'Date passed away', type: 'date', value: p.deathDate || '' })}
@@ -676,10 +701,13 @@ function editPerson(id) {
   }
   formDialog({
     title: `Edit ${p.name}`, fields, after,
-    onOpen: () => { const cb = $('#f-deceased'); if (cb) cb.onchange = () => { $('#mem-fields').hidden = !cb.checked; }; },
+    onOpen: () => { const cb = $('#f-deceased'); if (cb) cb.onchange = () => { $('#mem-fields').hidden = !cb.checked; }; const mc = $('#f-married'); mc.onchange = () => { $('#sp-wrap').hidden = !mc.checked; if (mc.checked) $('#f-spouse').focus(); }; },
     onSubmit: async v => {
       const name = clean(v.name); if (!name) return false;
       const data = { name, note: (v.note || '').trim(), updatedAt: serverTimestamp(), updatedBy: S.user.uid };
+      const spouse = v.married ? clean(v.spouse || '').slice(0, 80) : '';
+      const marChanged = !!v.married !== !!p.married || spouse !== (p.spouse || '');
+      if (marChanged) Object.assign(data, { married: !!v.married, spouse });
       if (isEditor()) {
         if (v.deceased) Object.assign(data, { deceased: true, deathDate: v.deathDate || '', burialDate: v.burialDate || '', burialPlace: clean(v.burialPlace) });
         else if (p.deceased) Object.assign(data, { deceased: deleteField(), deathDate: deleteField(), burialDate: deleteField(), burialPlace: deleteField() });
@@ -688,6 +716,7 @@ function editPerson(id) {
       const ch = [];
       if (name !== p.name) ch.push(`Name: "${p.name}" → "${name}"`);
       if (data.note !== (p.note || '')) ch.push(data.note ? `Notes: "${data.note.slice(0, 160)}"` : 'Notes removed');
+      if (marChanged) ch.push(v.married ? `Married${spouse ? ' to ' + spouse : ''}` : 'Marked as not married');
       if (v.deceased && !p.deceased) ch.push(`Marked as passed away${v.deathDate ? ' on ' + v.deathDate : ''}${v.burialPlace ? ', buried at ' + clean(v.burialPlace) : ''}`);
       else if (v.deceased && (v.deathDate !== (p.deathDate || '') || v.burialDate !== (p.burialDate || '') || clean(v.burialPlace) !== (p.burialPlace || ''))) ch.push('Memorial details updated');
       else if (isEditor() && !v.deceased && p.deceased) ch.push('Memorial removed (no longer marked as passed away)');
@@ -779,6 +808,100 @@ async function loadFullPhoto(id) {
     S.fullPhotos.set(id, url);
     if ($('#panel').dataset.id === id) { const a = $('#p-avatar'); if (a) a.innerHTML = `<img src="${url}" alt="">`; }
   } catch (e) { console.warn('photo', e.message); }
+}
+
+/* ================= admin roles: full admin access or selected services ================= */
+const SERVICES = [['requests', 'Verify new members and join requests'], ['members', 'Manage verified members'], ['tree', 'Edit the whole family tree'],
+  ['news', 'Handle family news'], ['roles', ''], ['events', 'Manage all events'], ['broadcast', 'Send announcements to everyone'],
+  ['settings', 'Change app settings (name, icon and more)'], ['activity', 'See the activity log']];
+const svcName = k => k === 'roles' ? `Approve ${ELDER}` : (SERVICES.find(x => x[0] === k) || [k, k])[1];
+function svcChecks(pre, on = [], full = false) {
+  return `<div class="field check"><input type="checkbox" id="${pre}-full" ${full ? 'checked' : ''}><label for="${pre}-full"><strong>Full admin access</strong> (everything)</label></div>
+    <div id="${pre}-svcs" class="svc-list" ${full ? 'hidden' : ''}><p class="help">Or only these services:</p>${SERVICES.map(([k]) => `<div class="field check"><input type="checkbox" id="${pre}-${k}" data-svc="${k}" ${on.includes(k) ? 'checked' : ''}><label for="${pre}-${k}">${esc(svcName(k))}</label></div>`).join('')}</div>`;
+}
+const bindSvc = pre => { const f = $(`#${pre}-full`); f.onchange = () => { $(`#${pre}-svcs`).hidden = f.checked; }; };
+const readSvc = pre => ({ full: $(`#${pre}-full`).checked, perms: [...document.querySelectorAll(`#${pre}-svcs [data-svc]:checked`)].map(i => i.dataset.svc) });
+function requestRole() {
+  if (!S.myPersonId) { toast('Only verified family members can ask for an admin role', true); return; }
+  const r = S.myRoleReq;
+  formDialog({ title: 'Ask for an admin role', ok: r ? 'Update my request' : 'Send request', okClass: 'accent',
+    html: `<p class="lead">Choose what you would like to help with. The family admin decides what to give you.</p>
+      ${S.perms.size ? `<p class="help">You already help with: ${[...S.perms].map(svcName).map(esc).join(', ')}.</p>` : ''}${svcChecks('rq', r?.perms || [...S.perms], !!r?.full)}`,
+    fields: [{ name: 'reason', label: 'Why? (optional)', type: 'textarea', value: r?.reason || '', max: 500, help: 'e.g. I keep track of births and weddings in our branch' }],
+    after: r ? '<p class="help">Your earlier request is still waiting; sending again replaces it.</p>' : '',
+    onOpen: () => bindSvc('rq'),
+    onSubmit: async v => {
+      const sel = readSvc('rq'); if (!sel.full && !sel.perms.length) { toast('Please tick at least one thing', true); return false; }
+      const data = { full: sel.full, perms: sel.perms, reason: (v.reason || '').trim().slice(0, 500), displayName: S.user.displayName || '', personId: S.myPersonId, personName: P(S.myPersonId)?.name || '', createdAt: serverTimestamp() };
+      await setDoc(doc(db, 'roleRequests', S.email), data); S.myRoleReq = data; notifyServer('rolereq', S.email);
+      logAct('role.request', S.myPersonId, sel.full ? 'Asked for full admin access' : 'Asked for: ' + sel.perms.map(svcName).join(', '));
+      toast('Request sent to the family admin');
+    } });
+}
+function grantRole(email, req = {}) {
+  const who = S.members.find(m => m.email === email), adm = S.adminsList.find(a => a.email === email), cur = S.staff.find(x => x.email === email);
+  const name = req.displayName || who?.displayName || P(who?.personId)?.name || adm?.name || cur?.name || idLabel(email);
+  formDialog({ title: `Admin role for ${name}`, ok: 'Give this role', okClass: 'success',
+    html: `${req.reason ? `<p class="msg">${esc(req.reason)}</p>` : ''}<p class="lead">Give full admin access, or only the services ${esc(name.split(' ')[0])} should help with.</p>
+      ${svcChecks('gr', req.perms || cur?.perms || [], req.full ?? !!adm)}`,
+    onOpen: () => bindSvc('gr'),
+    onSubmit: async () => {
+      const sel = readSvc('gr'); if (!sel.full && !sel.perms.length) { toast('Please tick at least one service', true); return false; }
+      const b = writeBatch(db), meta = { name: name.slice(0, 120), grantedBy: S.email, grantedAt: serverTimestamp() };
+      if (sel.full) { b.set(doc(db, 'admins', email), meta); if (cur) b.delete(doc(db, 'staff', email)); }
+      else { b.set(doc(db, 'staff', email), { perms: sel.perms, ...meta }); if (adm) b.delete(doc(db, 'admins', email)); }
+      if (S.roleReqs.some(r => r.email === email)) b.delete(doc(db, 'roleRequests', email));
+      await b.commit(); notifyServer('granted', email);
+      logAct('role.grant', who?.personId || '', `${name}: ${sel.full ? 'full admin access' : sel.perms.map(svcName).join(', ')}`, name);
+      toast(`${name} now has ${sel.full ? 'full admin access' : sel.perms.length + ' admin service' + (sel.perms.length === 1 ? '' : 's')}`);
+    } });
+}
+function teamHTML() {
+  const nm = em => S.members.find(m => m.email === em)?.displayName || P(S.members.find(m => m.email === em)?.personId)?.name || '';
+  const reqs = S.roleReqs.map(r => `<div class="admin-item new"><div class="who">${esc(r.displayName || idLabel(r.email))} <span class="what">${esc(P(r.personId)?.name || r.personName || '')}</span></div>
+      <div class="what">Asks for: <strong>${r.full ? 'full admin access' : (r.perms || []).map(svcName).map(esc).join(', ')}</strong></div>
+      ${r.reason ? `<p class="msg">${esc(r.reason)}</p>` : ''}
+      <div class="row"><button class="btn small success" data-rrok="${esc(r.email)}"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Choose what to give</button>
+        <button class="btn small danger" data-rrno="${esc(r.email)}">Decline</button></div></div>`).join('') || '<p class="empty-note">No requests.</p>';
+  const admins = S.adminsList.map(a => `<div class="admin-item"><div class="who">${esc(a.name || nm(a.email) || idLabel(a.email))} <span class="what">${esc(idLabel(a.email))}</span></div>
+      <div class="what">${a.grantedBy ? 'Full admin access' : '<strong>Overall admin</strong> (can give and remove roles)'}</div>
+      ${a.grantedBy && a.email !== S.email ? `<div class="row"><button class="btn small ghost" data-giverole="${esc(a.email)}">Change to selected services</button><button class="btn small danger" data-rmadmin="${esc(a.email)}">Remove admin access</button></div>` : ''}</div>`).join('');
+  const staff = S.staff.map(x => `<div class="admin-item"><div class="who">${esc(x.name || nm(x.email) || idLabel(x.email))} <span class="what">${esc(idLabel(x.email))}</span></div>
+      <div class="jpills">${(x.perms || []).map(k => `<span class="jpill">${esc(svcName(k))}</span>`).join('')}</div>
+      <div class="row"><button class="btn small ghost" data-giverole="${esc(x.email)}">Change</button><button class="btn small danger" data-rmstaff="${esc(x.email)}">Remove</button></div></div>`).join('') || '<p class="empty-note">Nobody has selected services yet.</p>';
+  const cands = S.members.filter(m => !S.adminsList.some(a => a.email === m.email) && !S.staff.some(x => x.email === m.email))
+    .sort((a, b) => memberLabel(a).localeCompare(memberLabel(b)));
+  return `<h2 class="section-title">Requests for an admin role</h2><div class="admin-list">${reqs}</div>
+    <h2 class="section-title" style="margin-top:1.4rem">Give someone a role</h2>
+    <div class="admin-item"><div class="jrow"><select id="give-who" aria-label="Verified member"><option value="">Choose a verified member…</option>${cands.map(m => `<option value="${esc(m.email)}">${esc(memberLabel(m))}</option>`).join('')}</select>
+      <button class="btn small primary" data-givesel="1"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg>Give a role</button></div>
+      <p class="help">Full admin access lets them do everything except give or remove roles; only overall admins can do that.</p></div>
+    <h2 class="section-title" style="margin-top:1.4rem">Admins</h2><div class="admin-list">${admins}</div>
+    <h2 class="section-title" style="margin-top:1.4rem">Helpers with selected services</h2><div class="admin-list">${staff}</div>`;
+}
+
+/* ================= move people to the right parent ================= */
+function moveDialog(id, many) {
+  const p = P(id), kids = childIds(id), pp = personPicker('mv', '', '');
+  formDialog({ title: many ? `Move children of ${p.name}` : `Move ${p.name}`, ok: 'Move', okClass: 'accent',
+    html: many ? `<div class="field"><label>Which children were placed under the wrong parent?</label>${kids.map(k => `<div class="field check"><input type="checkbox" id="mv-k-${k}" data-mk="${k}"><label for="mv-k-${k}">${esc(P(k).name)}${childIds(k).length ? ` <span class="help">(with ${descendantsCount(k)} descendant${descendantsCount(k) === 1 ? '' : 's'})</span>` : ''}</label></div>`).join('')}</div>`
+      : `<p>Now: <strong>child of ${esc(P(p.parentId)?.name || '—')}</strong>.${descendantsCount(id) ? ` Their ${descendantsCount(id)} descendant${descendantsCount(id) === 1 ? '' : 's'} move with them.` : ''}</p>`,
+    after: `${pp.html.replace('Your mother or father', 'The right mother or father').replace('Choose them from the list. If they are not in the tree, type their full name.', 'Choose the right parent from the list.')}`,
+    onOpen: () => pp.bind(),
+    onSubmit: async () => {
+      const ids = many ? [...document.querySelectorAll('[data-mk]:checked')].map(i => i.dataset.mk) : [id];
+      if (!ids.length) { toast('Tick at least one child', true); return false; }
+      const np = pp.get().id; if (!np) { toast('Choose the right mother or father from the list', true); return false; }
+      for (const x of ids) if (np === x || ancestors(np).includes(x)) { toast(`${P(np).name} is ${np === x ? 'the same person' : 'a descendant of ' + P(x).name}. Choose someone else.`, true); return false; }
+      const moving = ids.filter(x => P(x).parentId !== np); if (!moving.length) { toast('They are already under that person'); return false; }
+      const old = new Map(moving.map(x => [x, P(P(x).parentId)?.name || '?']));
+      let order = Math.max(-1, ...childIds(np).map(c => P(c).order ?? 0)) + 1;
+      const b = writeBatch(db); moving.forEach(x => b.update(doc(db, 'persons', x), { parentId: np, order: order++, updatedAt: serverTimestamp(), updatedBy: S.user.uid }));
+      await b.commit();
+      moving.forEach(x => logAct('person.move', x, `Moved from under ${old.get(x)} to under ${P(np).name}`, P(x).name));
+      toast(`${moving.length === 1 ? P(moving[0]).name + ' is' : moving.length + ' people are'} now under ${P(np).name}`);
+      setTimeout(() => reveal(moving[0]), 800);
+    } });
 }
 
 /* ================= claims / help / news ================= */
@@ -1258,7 +1381,7 @@ function renderNews() {
 }
 function annCard(a, i, today) {
   const t = typeOf(a.type), [y, m, d] = a.date.split('-');
-  const canManage = a.createdByEmail === S.email || S.isAdmin;
+  const canManage = a.createdByEmail === S.email || can('events');
   const month = new Date(+y, +m - 1, 1).toLocaleDateString(undefined, { month: 'short' });
   return `<article class="ann${a.date < today ? ' past' : ''}" style="--t:${t.color};animation-delay:${Math.min(i * 60, 400)}ms">
     <div class="ann-date" aria-hidden="true"><span class="d">${+d}</span><span class="m">${esc(month)}</span><span class="y">${y}</span></div>
@@ -1308,9 +1431,11 @@ $('#news-body').addEventListener('click', async e => {
 
 /* ================= admin desk ================= */
 function renderAdmin() {
-  if (!S.isAdmin) { $('#admin-body').innerHTML = emptyCard('i-shield', 'Only the family admin can open this page.'); return; }
+  if (!hasDesk()) { $('#admin-body').innerHTML = emptyCard('i-shield', 'Only the family admin can open this page.'); return; }
   const openReports = S.reports.filter(r => r.status !== 'done');
-  const tabs = [['requests', `Requests (${S.claims.length + S.helpReqs.length})`], ['news', `Family news (${openReports.length})`], ['elders', `Onkungulu Yezimo (${nominationsByPerson().length})`], ['members', `Members (${S.members.length})`], ['activity', 'Activity log'], ['settings', 'Settings']];
+  const TAB_OK = { requests: can('requests'), news: can('news'), elders: can('roles'), members: can('members') || can('requests'), activity: can('activity'), settings: can('settings') || can('broadcast'), team: S.isOverall };
+  const tabs = [['requests', `Requests (${S.claims.length + S.helpReqs.length})`], ['news', `Family news (${openReports.length})`], ['elders', `Onkungulu Yezimo (${nominationsByPerson().length})`], ['members', `Members (${S.members.length})`], ['activity', 'Activity log'], ['settings', 'Settings']].concat([['team', `Admins & roles${S.roleReqs.length ? ` (${S.roleReqs.length})` : ''}`]]).filter(([k]) => TAB_OK[k]);
+  if (!tabs.some(([k]) => k === S.adminTab)) S.adminTab = tabs[0][0];
   let h = `<div class="news-toolbar"><div class="tabs" role="group" aria-label="Admin sections">${tabs.map(([k, l]) => `<button data-tab="${k}" aria-pressed="${S.adminTab === k}">${l}</button>`).join('')}</div></div>`;
   if (S.adminTab === 'requests') {
     h += `<h2 class="section-title">“This is me” requests</h2><div class="admin-list">${S.claims.length ? S.claims.map(x => `
@@ -1353,6 +1478,8 @@ function renderAdmin() {
           <button class="btn small danger" data-rdel="${r.id}">Delete</button></div></div>`).join('') : '<p class="empty-note">No news yet.</p>'}</div>`;
   } else if (S.adminTab === 'settings') {
     h += settingsHTML();
+  } else if (S.adminTab === 'team') {
+    h += teamHTML();
   } else if (S.adminTab === 'activity') {
     h += adminActivityHTML();
   } else if (S.adminTab === 'elders') {
@@ -1376,6 +1503,9 @@ $('#admin-body').addEventListener('click', async e => {
     if (d.tab) { S.adminTab = d.tab; renderAdmin(); return; }
     if (d.view) { if (S.persons.has(d.view)) reveal(d.view); return; }
     if (d.actof) { showAccountActivity(d.actof); return; }
+    if (d.rrok) { grantRole(d.rrok, S.roleReqs.find(y => y.email === d.rrok) || {}); return; }
+    if (d.giverole) { grantRole(d.giverole); return; }
+    if (d.givesel) { const em = $('#give-who').value; if (!em) { toast('Choose a member first', true); return; } grantRole(em); return; }
     if (d.addjoin) { addJoin(S.claims.find(y => y.email === d.addjoin)); return; }
     if (d.matchjoin) { matchClaim(S.claims.find(y => y.email === d.matchjoin)); return; }
     if (d.iconpick) { $('#set-icon-file').click(); return; }
@@ -1385,6 +1515,9 @@ $('#admin-body').addEventListener('click', async e => {
     if (d.reseticon) { await saveAppIcon(true); return; }
     if (d.bcast) { sendBroadcast(); return; }
     if (d.bcdel) { await deleteDoc(doc(db, 'broadcasts', d.bcdel)); toast('Announcement removed from the app'); logAct('broadcast.delete', '', ''); return; }
+    if (d.rrno) { await deleteDoc(doc(db, 'roleRequests', d.rrno)); toast('Request declined'); logAct('role.decline', '', idLabel(d.rrno)); return; }
+    if (d.rmstaff) { const x = S.staff.find(y => y.email === d.rmstaff); await deleteDoc(doc(db, 'staff', d.rmstaff)); toast('Admin services removed'); logAct('role.remove', '', `${x?.name || idLabel(d.rmstaff)}: admin services removed`); return; }
+    if (d.rmadmin) { const x = S.adminsList.find(y => y.email === d.rmadmin); await deleteDoc(doc(db, 'admins', d.rmadmin)); toast('Admin access removed'); logAct('role.remove', '', `${x?.name || idLabel(d.rmadmin)}: full admin access removed`); return; }
     if (d.approve) {
       const x = S.claims.find(y => y.email === d.approve);
       if (!x.personId || !P(x.personId)) { t.disabled = false; matchClaim(x); return; }
@@ -1412,7 +1545,7 @@ $('#admin-body').addEventListener('click', async e => {
 const ACT = {
   'person.add': ['Added a person', 'i-plus', 'tree'], 'person.edit': ['Edited a person', 'i-edit', 'tree'], 'person.deceased': ['Recorded a passing', 'i-candle', 'tree'],
   'person.delete': ['Deleted from the tree', 'i-trash', 'tree'], 'photo.upload': ['Uploaded a photo', 'i-camera', 'tree'], 'photo.remove': ['Removed a photo', 'i-trash', 'tree'],
-  'profile.save': ['Updated a profile', 'i-user', 'profile'], 'settings.save': ['Changed app settings', 'i-tool', 'admin'], 'broadcast.send': ['Sent an announcement to everyone', 'i-ring', 'admin'], 'broadcast.delete': ['Removed an announcement', 'i-trash', 'admin'], 'push.on': ['Turned on notifications', 'i-ring', 'profile'], 'push.off': ['Turned off notifications', 'i-ring', 'profile'],
+  'profile.save': ['Updated a profile', 'i-user', 'profile'], 'person.move': ['Moved a person to another parent', 'i-up', 'tree'], 'role.request': ['Asked for an admin role', 'i-shield', 'roles'], 'role.grant': ['Gave an admin role', 'i-shield', 'roles'], 'role.remove': ['Removed an admin role', 'i-shield', 'roles'], 'role.decline': ['Declined an admin role request', 'i-close', 'roles'], 'settings.save': ['Changed app settings', 'i-tool', 'admin'], 'broadcast.send': ['Sent an announcement to everyone', 'i-ring', 'admin'], 'broadcast.delete': ['Removed an announcement', 'i-trash', 'admin'], 'push.on': ['Turned on notifications', 'i-ring', 'profile'], 'push.off': ['Turned off notifications', 'i-ring', 'profile'],
   'claim.request': ['Asked to be verified', 'i-me', 'access'], 'claim.approve': ['Verified a member', 'i-check', 'access'], 'claim.reject': ['Rejected a verification', 'i-close', 'access'],
   'account.link': ['Linked an account', 'i-link', 'access'], 'account.unlink': ['Removed member access', 'i-close', 'access'],
   'help.request': ['Offered to help', 'i-help', 'access'], 'help.approve': ['Approved a helper', 'i-check', 'access'], 'help.reject': ['Declined a helper', 'i-close', 'access'], 'help.revoke': ['Removed helper access', 'i-close', 'access'],
@@ -1569,6 +1702,15 @@ const HELP = ['Household chores', 'Childcare', 'Elder care', 'Cooking for events
 const BUSINESS = ['Pharmacy', 'Shop / retail', 'Salon / barber', 'Restaurant / bar', 'Transport / taxi', 'Construction', 'Farm', 'Clinic / health', 'Accommodation', 'Services', 'Other'];
 const AGE_GROUPS = [['child', 'Children', '0–14', a => a < 15, '#5b8def'], ['youth', 'Youth', '15–35', a => a >= 15 && a <= 35, '#1d6b45'], ['adult', 'Adults', '36–59', a => a >= 36 && a <= 59, '#e0a521'], ['elder', 'Elders', '60+', a => a >= 60, '#b5245f']];
 const prof = id => S.profiles.get(id) || null;
+// A profession for the dashboard: the chosen/typed profession, or else the job title ("what you do").
+const titleCase = v => v.toLowerCase().replace(/(^|[\s/(-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+function normProf(v) {
+  v = String(v || '').replace(/\s+/g, ' ').trim().slice(0, 60); if (!v) return '';
+  return PROFESSIONS.find(x => x.toLowerCase() === v.toLowerCase()) || (v === v.toLowerCase() || v === v.toUpperCase() ? titleCase(v) : v);
+}
+const jobTitle = d => normProf(String(d?.occupation || '').split(/\s+(?:at|@|for|with|in)\s+|,|;|\(/i)[0].slice(0, 40));
+const profOf = d => (d?.profession && d.profession !== 'Other') ? normProf(d.profession) : (jobTitle(d) || (d?.profession ? normProf(d.profession) : ''));
+const allProfessions = () => [...new Set([...PROFESSIONS.filter(x => x !== 'Other'), ...[...S.profiles.values()].map(profOf).filter(Boolean)])].sort((a, b) => a.localeCompare(b));
 const ageOf = id => { const y = prof(id)?.birthYear; return y ? THIS_YEAR - y : null; };
 const ageGroup = id => { const a = ageOf(id); if (a == null) return null; return AGE_GROUPS.find(g => g[3](a))?.[0] || null; };
 const empLabel = v => EMPLOYMENT.find(e => e[0] === v)?.[1] || '';
@@ -1600,7 +1742,8 @@ function editProfile(id) {
       </fieldset>
       <fieldset class="fs"><legend>Work &amp; education</legend>
         <div class="field-row">${field({ name: 'employment', label: 'Work status', type: 'select', value: d.employment || '', options: EMPLOYMENT })}
-          ${field({ name: 'profession', label: 'Profession', type: 'select', value: d.profession || '', options: [['', 'Not shared'], ...PROFESSIONS.map(x => [x, x])] })}</div>
+          <div class="field"><label for="f-profession">Profession</label><input id="f-profession" name="profession" list="dl-prof" maxlength="60" autocomplete="off" value="${esc(d.profession || '')}" placeholder="Choose or type yours">
+            <datalist id="dl-prof">${allProfessions().map(x => `<option value="${esc(x)}">`).join('')}</datalist><p class="help">Choose one, or type your own: it is added to the family’s list.</p></div></div>
         <div class="field-row">${field({ name: 'occupation', label: 'Job title / what you do', value: d.occupation || '', help: 'e.g. Civil engineer at NamWater' })}
           ${field({ name: 'education', label: 'Highest education', type: 'select', value: d.education || '', options: EDUCATION })}</div>
         <div class="field check"><input id="f-seek" name="seekingJob" type="checkbox" ${d.seekingJob ? 'checked' : ''}><label for="f-seek">I am looking for a job or work opportunities</label></div>
@@ -1709,7 +1852,7 @@ function renderDashboard() {
     c += `<div class="chart"><h3>Age groups</h3><p class="cap">${known.length} of ${live.length} living relatives shared their year of birth</p>${colsHTML(AGE_GROUPS.map(g => [g[0], ag[g[0]], g[1], g[2], g[4]]), 'age')}</div>`;
     c += `<div class="chart"><h3>Work status</h3><p class="cap">Tap a bar to see who</p>${barsHTML(tally(withProf, id => prof(id).employment).map(([kk, n]) => [kk, n, empLabel(kk)]), { filter: 'emp' })}</div>`;
     c += `<div class="chart"><h3>Skills in the family</h3><p class="cap">Who to call for a plumber, builder, welder…</p>${barsHTML(tally(withProf, id => prof(id).skills), { filter: 'skill', max: 10, color: '#e0a521' })}</div>`;
-    c += `<div class="chart"><h3>Professions</h3><p class="cap">Engineers, doctors, teachers and more</p>${barsHTML(tally(withProf, id => prof(id).profession), { filter: 'profession', max: 10, color: '#5b8def' })}</div>`;
+    c += `<div class="chart"><h3>Professions</h3><p class="cap">Engineers, doctors, teachers and more</p>${barsHTML(tally(withProf, id => profOf(prof(id))), { filter: 'profession', max: 40, color: '#5b8def' })}</div>`;
     c += `<div class="chart"><h3>Help on offer</h3><p class="cap">Relatives available to help with…</p>${barsHTML(tally(withProf.filter(id => prof(id).availableToHelp), id => prof(id).helpWith), { filter: 'help', max: 8, color: '#1d6b45' })}</div>`;
     c += `<div class="chart"><h3>Businesses</h3><p class="cap">Family-owned businesses by type</p>${barsHTML(tally(withProf, id => prof(id).businessType), { filter: 'btype', max: 8, color: '#b5245f' })}</div>`;
     c += eldersCardHTML();
@@ -1843,7 +1986,7 @@ function peopleMatches() {
     const d = prof(id), p = P(id);
     if (q && ![p.name, d.occupation, d.profession, d.location, d.businessName, d.businessType, d.jobInterests, d.about, ...(d.skills || []), ...(d.helpWith || [])].join(' ').toLowerCase().includes(q)) return false;
     if (f.skill && !(d.skills || []).includes(f.skill)) return false;
-    if (f.profession && d.profession !== f.profession) return false;
+    if (f.profession && profOf(d) !== f.profession) return false;
     if (f.emp && d.employment !== f.emp) return false;
     if (f.age && ageGroup(id) !== f.age) return false;
     if (f.help && !(d.availableToHelp && (d.helpWith || []).includes(f.help))) return false;
@@ -1873,7 +2016,7 @@ function renderPeople() {
       </div>
       <div class="filter-row">
         <select data-k="skill" aria-label="Skill">${opt(allSkills.map(s => [s, s]), f.skill, 'Any skill')}</select>
-        <select data-k="profession" aria-label="Profession">${opt(PROFESSIONS.map(s => [s, s]), f.profession, 'Any profession')}</select>
+        <select data-k="profession" aria-label="Profession">${opt(allProfessions().map(s => [s, s]), f.profession, 'Any profession')}</select>
         <select data-k="emp" aria-label="Work status">${opt(EMPLOYMENT.slice(1), f.emp, 'Any work status')}</select>
         <select data-k="age" aria-label="Age group">${opt(AGE_GROUPS.map(g => [g[0], `${g[1]} (${g[2]})`]), f.age, 'Any age')}</select>
         <select data-k="help" aria-label="Help with">${opt(HELP.map(s => [s, s]), f.help, 'Any help')}</select>
@@ -2141,7 +2284,7 @@ function chatButton(pid, cls = 'small') {
 
 
 function setView(v) {
-  if (v === 'admin' && !S.isAdmin) v = 'tree';
+  if (v === 'admin' && !hasDesk()) v = 'tree';
   S.view = v;
   document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.dataset.view === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   ['tree', 'people', 'chat', 'news', 'admin'].forEach(k => { $('#view-' + k).hidden = k !== v; });
@@ -2163,7 +2306,7 @@ function updateBadges() {
   const nb = $('#news-badge'); nb.hidden = !unseen || S.view === 'news'; nb.textContent = unseen;
   const pending = S.claims.length + S.helpReqs.length + S.reports.filter(r => r.status === 'new').length + nominationsByPerson().length;
   const ab = $('#admin-badge'); ab.hidden = !pending; ab.textContent = pending;
-  $('#nav-admin').hidden = !S.isAdmin;
+  $('#nav-admin').hidden = !hasDesk();
   updateChatBadge();
 }
 function rerenderViews() { updateBadges(); if (S.view === 'news') renderNews(); if (S.view === 'admin') renderAdmin(); if (S.view === 'people') renderPeople(); }
@@ -2243,7 +2386,7 @@ const stop = arr => { arr.forEach(u => u()); arr.length = 0; };
 let roleKey = '', onboardShown = false;
 onAuthStateChanged(auth, async user => {
   stop(unsubs); stop(roleUnsubs); roleKey = ''; stopPresence(); closeChatFeed(); S.chats = new Map(); S.presence = new Map(); S.chatOpen = null;
-  Object.assign(S, { user, isDevice: !!user?.isAnonymous, email: user ? (user.email?.toLowerCase() || 'device:' + user.uid) : null, isAdmin: false, isElder: false, myPersonId: null, helps: [], myClaim: null, ownerReady: false,
+  Object.assign(S, { user, isDevice: !!user?.isAnonymous, email: user ? (user.email?.toLowerCase() || 'device:' + user.uid) : null, isAdmin: false, isOverall: false, perms: new Set(), roleReqs: [], staff: [], adminsList: [], myRoleReq: null, isElder: false, myPersonId: null, helps: [], myClaim: null, ownerReady: false,
     members: [], annParts: {}, myReports: [], myHelpReqs: [], claims: [], helpReqs: [], reports: [] });
   S.ann = new Map(); S.thumbs = new Map(); S.fullPhotos = new Map(); calToken = null;
   S.savedTree = null; S.treePrefsReady = false; clearTimeout(treeSaveT);
@@ -2251,7 +2394,12 @@ onAuthStateChanged(auth, async user => {
     loadTreePrefs(); refreshPush();
     unsubs.push(onSnapshot(query(collection(db, 'broadcasts'), orderBy('createdAt', 'desc'), limit(5)), s => {
       S.broadcasts = s.docs.map(d => ({ id: d.id, ...d.data() })); renderNotice(); if (S.view === 'admin' && S.adminTab === 'settings') renderAdmin(); }, () => {}));
-    try { S.isAdmin = (await getDoc(doc(db, 'admins', S.email))).exists(); } catch {}
+    try { const ad = await getDoc(doc(db, 'admins', S.email)); S.isAdmin = ad.exists(); S.isOverall = S.isAdmin && !ad.data().grantedBy; } catch {}
+    try { const rr = await getDoc(doc(db, 'roleRequests', S.email)); S.myRoleReq = rr.exists() ? rr.data() : null; } catch {}
+    unsubs.push(onSnapshot(doc(db, 'staff', S.email), st => {
+      const before = [...S.perms].sort().join(); S.perms = new Set(st.exists() ? (st.data().perms || []) : []);
+      if ([...S.perms].sort().join() !== before) { if (S.perms.size && S.ownerReady) toast('You now have an admin role: open the Admin desk'); S.myRoleReq = null; startRoleFeeds(); refreshAfterAuth(); }
+    }, () => {}));
     try { const c = await getDoc(doc(db, 'claims', S.email)); if (c.exists()) S.myClaim = c.data(); } catch {}
     unsubs.push(onSnapshot(doc(db, 'owners', S.email), s => {
       const had = S.myPersonId;
@@ -2274,7 +2422,7 @@ onAuthStateChanged(auth, async user => {
   refreshAfterAuth();
 });
 function startRoleFeeds() {
-  const key = `${S.isAdmin}|${!!S.myPersonId}`;
+  const key = `${S.isAdmin}|${S.isOverall}|${!!S.myPersonId}|${[...S.perms].sort()}`;
   if (key === roleKey) return;
   roleKey = key; stop(roleUnsubs); S.elders = new Map(); S.noms = []; S.myNoms = []; S.ann = new Map(); S.annParts = {}; S.profiles = new Map(); S.vols = []; S.activity = [];
   stopPresence(); closeChatFeed(); S.presence = new Map(); S.chats = new Map(); S.chatFirst = true; S.chatOpen = null; updateChatBadge();
@@ -2286,7 +2434,7 @@ function startRoleFeeds() {
   roleUnsubs.push(onSnapshot(query(collection(db, 'chats'), where('members', 'array-contains', S.email)), onChats, err));
   startPresence();
   roleUnsubs.push(onSnapshot(collection(db, 'elders'), s => { S.elders = new Map(s.docs.map(d => [d.id, d.data()])); rerenderData(); rerenderViews(); }, err));
-  if (S.isAdmin) roleUnsubs.push(onSnapshot(collection(db, 'elderNominations'), s => { S.noms = s.docs.map(d => ({ id: d.id, ...d.data() })); rerenderViews(); }, err));
+  if (can('roles')) roleUnsubs.push(onSnapshot(collection(db, 'elderNominations'), s => { S.noms = s.docs.map(d => ({ id: d.id, ...d.data() })); rerenderViews(); }, err));
   else roleUnsubs.push(onSnapshot(query(collection(db, 'elderNominations'), where('byEmail', '==', S.email)), s => { S.myNoms = s.docs.map(d => ({ id: d.id, ...d.data() })); refreshPanel(); }, err));
   roleUnsubs.push(onSnapshot(collection(db, 'profiles'), s => { S.profiles = new Map(s.docs.map(d => [d.id, d.data()])); rerenderData(); }, err));
   roleUnsubs.push(onSnapshot(collection(db, 'volunteers'), s => { S.vols = s.docs.map(d => ({ id: d.id, ...d.data() })); if (S.view === 'news') renderNews(); }, err));
@@ -2294,20 +2442,30 @@ function startRoleFeeds() {
   const annCol = collection(db, 'announcements');
   const mergeAnn = () => { S.ann = new Map(); Object.values(S.annParts).forEach(m => m.forEach((v, k) => S.ann.set(k, v))); rerenderViews(); };
   const feed = (name, q) => roleUnsubs.push(onSnapshot(q, s => { S.annParts[name] = new Map(s.docs.map(d => [d.id, { id: d.id, ...d.data() }])); mergeAnn(); }, err));
-  if (S.isAdmin) {
-    feed('all', annCol);
-    roleUnsubs.push(onSnapshot(collection(db, 'claims'), s => { S.claims = s.docs.map(d => ({ email: d.id, ...d.data() })); rerenderViews(); }, err));
-    roleUnsubs.push(onSnapshot(collection(db, 'helpRequests'), s => { S.helpReqs = s.docs.map(d => ({ id: d.id, ...d.data() })); rerenderViews(); }, err));
-    roleUnsubs.push(onSnapshot(collection(db, 'reports'), s => { S.reports = s.docs.map(d => ({ id: d.id, ...d.data() })); rerenderViews(); }, err));
-    roleUnsubs.push(onSnapshot(query(collection(db, 'activity'), orderBy('at', 'desc'), limit(1000)), s => { S.activity = s.docs.map(d => ({ id: d.id, ...d.data() })); if (S.adminTab === 'activity' && document.activeElement?.id !== 'act-q') rerenderViews(); }, err));
-  } else {
+  if (can('events')) feed('all', annCol);
+  else {
     feed('everyone', query(annCol, where('audienceAll', '==', true)));
     feed('invited', query(annCol, where('audienceEmails', 'array-contains', S.email)));
     feed('mine', query(annCol, where('createdByEmail', '==', S.email)));
   }
+  if (can('requests')) {
+    roleUnsubs.push(onSnapshot(collection(db, 'claims'), s => { S.claims = s.docs.map(d => ({ email: d.id, ...d.data() })); rerenderViews(); }, err));
+    roleUnsubs.push(onSnapshot(collection(db, 'helpRequests'), s => { S.helpReqs = s.docs.map(d => ({ id: d.id, ...d.data() })); rerenderViews(); }, err));
+  }
+  if (can('news')) {
+    roleUnsubs.push(onSnapshot(collection(db, 'reports'), s => { S.reports = s.docs.map(d => ({ id: d.id, ...d.data() })); rerenderViews(); }, err));
+  }
+  if (can('activity')) {
+    roleUnsubs.push(onSnapshot(query(collection(db, 'activity'), orderBy('at', 'desc'), limit(1000)), s => { S.activity = s.docs.map(d => ({ id: d.id, ...d.data() })); if (S.adminTab === 'activity' && document.activeElement?.id !== 'act-q') rerenderViews(); }, err));
+  }
+  if (S.isOverall) {
+    roleUnsubs.push(onSnapshot(collection(db, 'roleRequests'), s => { S.roleReqs = s.docs.map(d => ({ email: d.id, ...d.data() })); rerenderViews(); updateBadges(); }, err));
+    roleUnsubs.push(onSnapshot(collection(db, 'staff'), s => { S.staff = s.docs.map(d => ({ email: d.id, ...d.data() })); rerenderViews(); }, err));
+    roleUnsubs.push(onSnapshot(collection(db, 'admins'), s => { S.adminsList = s.docs.map(d => ({ email: d.id, ...d.data() })); rerenderViews(); }, err));
+  }
 }
 function refreshPanel() { const id = $('#panel').dataset.id; if (!$('#panel').hidden && id && S.persons.has(id)) openPanel(id); }
-function refreshAfterAuth() { renderAccount(); renderBanner(); updateBadges(); renderBranch(); refreshPanel(); rerenderViews(); if (S.view === 'admin' && !S.isAdmin) setView('tree'); }
+function refreshAfterAuth() { renderAccount(); renderBanner(); updateBadges(); renderBranch(); refreshPanel(); rerenderViews(); if (S.view === 'admin' && !hasDesk()) setView('tree'); }
 
 function renderAccount() {
   const el = $('#account');
@@ -2384,7 +2542,7 @@ async function renderPushPrompts() {
   const blocked = 'Notification' in window && Notification.permission === 'denied';
   document.querySelectorAll('[data-push-prompt]').forEach(el => {
     const forAdmin = el.dataset.pushPrompt === 'admin';
-    el.hidden = !ok || pushOn() || (forAdmin && !S.isAdmin);
+    el.hidden = !ok || pushOn() || (forAdmin && !hasDesk());
     el.innerHTML = blocked ? `<span>Notifications are blocked for this app. Allow them in the phone or browser settings to hear about ${forAdmin ? 'new requests' : 'new announcements'}.</span>`
       : `<span>${forAdmin ? 'Get a notification on this device when someone sends a request.' : 'Get a notification on this device when someone posts an announcement.'}</span>
          <button class="btn accent small" data-pushon="1"><svg class="ico" aria-hidden="true"><use href="#i-ring"/></svg>Turn on notifications</button>`;
@@ -2411,8 +2569,9 @@ function toggleMenu() {
     <button class="btn" role="menuitem" data-m="news"><svg class="ico" aria-hidden="true"><use href="#i-news"/></svg>Events</button>
     ${S.isAdmin || S.myPersonId ? `<button class="btn" role="menuitem" data-m="chat"><svg class="ico" aria-hidden="true"><use href="#i-chat"/></svg>Chat</button>` : ''}
     ${S.myPersonId ? `<button class="btn" role="menuitem" data-m="profile"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg>My profile &amp; skills</button>` : ''}
-    ${S.isAdmin ? `<button class="btn" role="menuitem" data-m="admin"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg>Admin desk</button>` : ''}
+    ${hasDesk() ? `<button class="btn" role="menuitem" data-m="admin"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg>Admin desk</button>` : ''}
     <a class="btn" role="menuitem" href="guide/"><svg class="ico" aria-hidden="true"><use href="#i-help"/></svg>Help &amp; guides</a>
+    ${S.myPersonId && !S.isAdmin ? `<button class="btn" role="menuitem" data-m="rolereq"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg>${S.perms.size ? 'Ask for more admin services' : S.myRoleReq ? 'Admin role: request sent' : 'Ask for an admin role'}</button>` : ''}
     ${pushOn() ? `<button class="btn" role="menuitem" data-m="pushoff"><svg class="ico" aria-hidden="true"><use href="#i-ring"/></svg>Turn off notifications</button>` : `<button class="btn" role="menuitem" data-m="pushon"><svg class="ico" aria-hidden="true"><use href="#i-ring"/></svg>Turn on notifications</button>`}
     <button class="btn" role="menuitem" data-m="activity"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg>My activity</button>
     <button class="btn" role="menuitem" data-m="out"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg>Sign out</button>`;
@@ -2421,7 +2580,7 @@ function toggleMenu() {
   chip.setAttribute('aria-expanded', 'true'); m.querySelector('button')?.focus();
   m.onclick = e => {
     const b = e.target.closest('[data-m]'); if (!b) return; m.remove();
-    ({ me: () => reveal(S.myPersonId), go: () => reveal(b.dataset.id), findme: findMyself, news: () => setView('news'), chat: () => setView('chat'), profile: () => editProfile(S.myPersonId), admin: () => setView('admin'), activity: showMyActivity, pushon: enablePush, pushoff: () => disablePush(true),
+    ({ me: () => reveal(S.myPersonId), go: () => reveal(b.dataset.id), findme: findMyself, news: () => setView('news'), chat: () => setView('chat'), profile: () => editProfile(S.myPersonId), admin: () => setView('admin'), activity: showMyActivity, rolereq: requestRole, pushon: enablePush, pushoff: () => disablePush(true),
        out: confirmSignOut })[b.dataset.m]?.();
   };
 }
@@ -2489,7 +2648,7 @@ async function saveAppName() {
   if (!n) { toast('Please type a name for the app', true); return; }
   if (n === APP.name) { toast('That is already the name'); return; }
   const before = APP.name;
-  await setDoc(doc(db, 'settings', 'app'), { appName: n, updatedAt: serverTimestamp(), updatedBy: S.email });
+  await setDoc(doc(db, 'settings', 'app'), { appName: n, updatedAt: serverTimestamp(), updatedBy: S.email }, { merge: true });
   toast(`The app is now called “${n}”`); logAct('settings.save', '', `App renamed from “${before}” to “${n}”`);
 }
 async function saveAppIcon(reset) {
@@ -2516,7 +2675,7 @@ function settingsHTML() {
       <p class="msg">${esc(b.body)}</p><div class="row"><button class="btn small danger" data-bcdel="${esc(b.id)}"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg>Remove from the app</button></div></div>`).join('');
   return `<h2 class="section-title">App settings</h2>
     <div class="settings-grid">
-    <div class="admin-item"><h3 class="set-h">App name</h3>
+    ${can('settings') ? `<div class="admin-item"><h3 class="set-h">App name</h3>
       <div class="field"><label for="set-appname">Name shown at the top of the app</label><input id="set-appname" maxlength="40" value="${esc(APP.name)}" autocomplete="off"></div>
       <p class="help">Changes the name in the top bar and the browser tab for everyone, straight away. The original is “${APPNAME_DEFAULT}”.</p>
       <div class="row"><button class="btn primary small" data-setname="1"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Save name</button></div></div>
@@ -2525,14 +2684,14 @@ function settingsHTML() {
         <input id="set-icon-file" type="file" accept="image/*" hidden><button class="btn small" data-iconpick="1"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg>Choose a picture</button></div>
       <p class="help">A square picture works best; it is cropped to a square. It replaces the logo in the app, the browser tab icon and the icon for new “Add to Home Screen” installs. Apps already installed keep their old home-screen icon.</p>
       <div class="row"><button class="btn primary small" id="set-icon-save" data-seticon="1" ${S.pendingIcon ? '' : 'disabled'}><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Save icon</button>
-        ${APP.icon ? '<button class="btn ghost small" data-reseticon="1">Use the original icon</button>' : ''}</div></div>
-    <div class="admin-item"><h3 class="set-h">Announcement to everyone</h3>
+        ${APP.icon ? '<button class="btn ghost small" data-reseticon="1">Use the original icon</button>' : ''}</div></div>` : ''}
+    ${can('broadcast') ? `<div class="admin-item"><h3 class="set-h">Announcement to everyone</h3>
       <div class="field"><label for="bc-title">Title (optional)</label><input id="bc-title" maxlength="60" autocomplete="off" placeholder="${esc(appTitle(APP.name))}"></div>
       <div class="field"><label for="bc-body">Message</label><textarea id="bc-body" rows="3" maxlength="300" placeholder="e.g. The family meeting moves to Saturday 10:00 at the homestead."></textarea></div>
       <p class="help">Sent as a notification to every phone and computer that turned notifications on, and shown at the top of the app for everyone for 14 days.</p>
-      <div class="row"><button class="btn accent small" data-bcast="1"><svg class="ico" aria-hidden="true"><use href="#i-send"/></svg>Send to everyone</button></div></div>
+      <div class="row"><button class="btn accent small" data-bcast="1"><svg class="ico" aria-hidden="true"><use href="#i-send"/></svg>Send to everyone</button></div></div>` : ''}
     </div>
-    ${list ? `<h2 class="section-title" style="margin-top:1.4rem">Recent announcements</h2><div class="admin-list">${list}</div>` : ''}`;
+    ${list && can('broadcast') ? `<h2 class="section-title" style="margin-top:1.4rem">Recent announcements</h2><div class="admin-list">${list}</div>` : ''}`;
 }
 // The newest announcement (under 14 days old) shows at the top of the app until dismissed.
 function renderNotice() {
