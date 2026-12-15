@@ -157,7 +157,8 @@ function leafTransform(a, b, side) {
 const LEAF_D = 'M0,0 C10,-9 30,-13 52,-7 C34,-3 14,5 0,0Z';
 const scrPos = d => ({ x: d.x, y: -d.y });
 
-function update(sourceId, animate = true) {
+function update(sourceId, animate = true) { drawTree(sourceId, animate); scheduleTreeSave(); }
+function drawTree(sourceId, animate = true) {
   if (!S.rootId) return;
   const { s, HW, HH, ST, LW, LH, LY, gapX, gapY } = dims();
   const dur = animate && !reduceMotion ? 600 : 0;
@@ -348,6 +349,64 @@ function openBranch(id) {
   const tw = $('#tree-wrap'); if (tw.getBoundingClientRect().top < 0 || tw.getBoundingClientRect().top > innerHeight * .5) tw.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
 }
 function reveal(id) { openBranch(id); openPanel(id); }
+
+/* ----- remember each signed-in person's unfolded tree (this device + their account) ----- */
+let treeSaveT = 0, treeLastSaved = '';
+const treeKey = () => 'ft-tree:' + S.email;
+function mergeSavedTree() {
+  const ids = (S.savedTree?.ids || []).filter(id => S.persons.has(id));
+  ids.forEach(id => { S.expanded.add(id); ancestors(id).forEach(a => S.expanded.add(a)); });
+  return ids.length > 0;
+}
+function applySavedTree() {
+  if (!S.rootId || S.firstRender || !mergeSavedTree()) return;
+  update(S.rootId, false);
+}
+async function loadTreePrefs() {
+  const em = S.email; S.savedTree = null; S.treePrefsReady = false; treeLastSaved = '';
+  try { const l = JSON.parse(localStorage.getItem(treeKey()) || 'null'); if (l && Array.isArray(l.ids)) S.savedTree = l; } catch {}
+  try {
+    const d = await getDoc(doc(db, 'prefs', em));
+    if (em !== S.email) return;
+    if (d.exists()) { const x = d.data(), at = x.updatedAt?.toMillis?.() || 0;
+      if (Array.isArray(x.expanded) && (!S.savedTree || at > (S.savedTree.at || 0))) S.savedTree = { ids: x.expanded, at }; }
+  } catch {}
+  if (em !== S.email) return;
+  if (!/p=/.test(location.hash)) applySavedTree();
+  S.treePrefsReady = true;
+}
+function scheduleTreeSave() {
+  if (!S.email || !S.treePrefsReady || S.firstRender) return;
+  clearTimeout(treeSaveT); treeSaveT = setTimeout(saveTree, 1500);
+}
+function saveTree() {
+  if (!S.email) return;
+  const ids = [...S.expanded].filter(id => id !== S.rootId && S.persons.has(id) && childIds(id).length).sort();
+  const key = ids.join(','); if (key === treeLastSaved) return; treeLastSaved = key;
+  try { localStorage.setItem(treeKey(), JSON.stringify({ ids, at: Date.now() })); } catch {}
+  setDoc(doc(db, 'prefs', S.email), { expanded: ids.slice(0, 800), updatedAt: serverTimestamp() }).catch(e => console.warn('prefs', e.code || e));
+}
+
+/* ----- share a person: a link that opens the tree unfolded straight to them ----- */
+const personLink = id => `${location.origin}${location.pathname}#p=${encodeURIComponent(id)}`;
+async function sharePerson(id) {
+  const p = P(id); if (!p) return;
+  const url = personLink(id), title = `${p.name} in the family tree`;
+  const text = `${isDead(id) ? 'In loving memory: ' : ''}${p.name}, generation ${(S.depth.get(id) || 0) + 1} of our family tree. Tap the link to see where they are in the tree:`;
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+    try { await navigator.share({ title, text, url }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(url); toast(`Link to ${p.name} copied. Paste it in WhatsApp, SMS or email.`); }
+  catch {
+    formDialog({ title: 'Share this person', ok: 'Done', html: `<p class="lead">Copy this link and send it. It opens the family tree straight at <strong>${esc(p.name)}</strong>.</p>
+      <input class="share-url" readonly value="${esc(url)}" onfocus="this.select()" style="width:100%;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:8px">`, onSubmit: async () => {} });
+  }
+}
+// A person link opened while the app is already running (installed app, pasted link, back/forward)
+addEventListener('hashchange', () => {
+  const m = location.hash.match(/p=([\w-]+)/);
+  if (m && S.persons.has(decodeURIComponent(m[1]))) { if (S.view !== 'tree') setView('tree'); reveal(decodeURIComponent(m[1])); }
+});
 function renderBranch() { if (!S.rootId) return; update(null, false); if (S.tab === 'list') renderOutline(); }
 
 /* ----- lineage crumbs ----- */
@@ -485,6 +544,7 @@ function openPanel(id) {
   if (canPhoto(id)) h += btn('photo', 'ghost', 'i-camera', thumbOf(id) ? 'Change photo' : 'Add photo');
   if (canPhoto(id) && thumbOf(id)) h += btn('rmphoto', 'ghost', 'i-trash', 'Remove photo');
   h += btn('center', 'ghost', 'i-target', 'Show in tree');
+  h += btn('sharelink', 'ghost', 'i-share', 'Share link');
   if (S.user && !S.isAdmin && !S.myPersonId && !S.myClaim && !dead) h += btn('claim', 'accent', 'i-me', 'This is me');
   if (isMember() && !manages(id) && !dead && !myHelpReq) h += btn('help', 'ghost', 'i-help', 'Help this person');
   if (S.user) h += btn('report', 'ghost', 'i-share', 'Share news about this person');
@@ -525,7 +585,7 @@ $('#panel').addEventListener('click', e => {
   if (ph) return pickPhoto(ph.dataset.photo);
   if (go) return reveal(go.dataset.go);
   if (!act) return;
-  ({ add: () => addChild(id), edit: () => editPerson(id), center: () => { openBranch(id); },
+  ({ add: () => addChild(id), edit: () => editPerson(id), center: () => { openBranch(id); }, sharelink: () => sharePerson(id),
      claim: () => claimPerson(id), link: () => linkAccount(id), delete: () => deletePerson(id),
      help: () => offerHelp(id), actlog: () => showPersonActivity(id), report: () => shareNews(id), photo: () => pickPhoto(id), rmphoto: () => removePhoto(id), profile: () => editProfile(id), elder: () => recommendElder(id),
      makeelder: () => approveElder(id).catch(e => toast(friendlyError(e), true)),
@@ -1876,7 +1936,9 @@ onAuthStateChanged(auth, async user => {
   Object.assign(S, { user, isDevice: !!user?.isAnonymous, email: user ? (user.email?.toLowerCase() || 'device:' + user.uid) : null, isAdmin: false, isElder: false, myPersonId: null, helps: [], myClaim: null, ownerReady: false,
     members: [], annParts: {}, myReports: [], myHelpReqs: [], claims: [], helpReqs: [], reports: [] });
   S.ann = new Map(); S.thumbs = new Map(); S.fullPhotos = new Map(); calToken = null;
+  S.savedTree = null; S.treePrefsReady = false; clearTimeout(treeSaveT);
   if (S.email) {
+    loadTreePrefs();
     try { S.isAdmin = (await getDoc(doc(db, 'admins', S.email))).exists(); } catch {}
     try { const c = await getDoc(doc(db, 'claims', S.email)); if (c.exists()) S.myClaim = c.data(); } catch {}
     unsubs.push(onSnapshot(doc(db, 'owners', S.email), s => {
@@ -2000,6 +2062,7 @@ onSnapshot(collection(db, 'persons'), snap => {
   if (S.firstRender && root) {
     S.firstRender = false;
     S.expanded = new Set([root, ...childIds(root)]);
+    if (!/p=/.test(location.hash)) mergeSavedTree();
     const m = location.hash.match(/p=([\w-]+)/);
     update(root, true); hideSplash();
     setTimeout(() => (m && S.persons.has(m[1])) ? reveal(m[1]) : focusOn(root, { k: innerWidth < 700 ? .72 : .95, fy: .8 }), 350);

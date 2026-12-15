@@ -477,3 +477,129 @@ html.hc .msg.me { background: #ffd400; color: #000; }
 .act-m .badge { background: var(--muted); }
 .linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 #act-dlg { max-height: 60vh; overflow: auto; }
+
+/* ===================================================================================
+   Mobile & tablet layer (iPhone, Android phones, iPad). Kept last so it wins.
+   The page is drawn edge to edge (viewport-fit=cover, black-translucent status bar),
+   so everything that touches a screen edge keeps clear of the notch / Dynamic Island,
+   the status bar, the home indicator and rounded corners via env(safe-area-inset-*).
+   =================================================================================== */
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { overflow-x: clip; -webkit-tap-highlight-color: rgba(0,0,0,.08); }
+img, svg, video, canvas { max-width: 100%; }
+/* the top bar sits below the status bar / notch, and its colour fills the area behind it */
+.appbar { padding-top: calc(var(--sat) + 2px); padding-left: var(--sal); padding-right: var(--sar); }
+main { padding-left: max(16px, var(--sal)); padding-right: max(16px, var(--sar)); }
+.toast { max-width: calc(100vw - 24px - var(--sal) - var(--sar)); bottom: calc(24px + var(--sab)); text-align: center; }
+/* side panel (computer / tablet) starts below the status bar */
+.panel { padding-top: var(--sat); padding-right: var(--sar); padding-bottom: var(--sab); }
+.panel-close { top: calc(10px + var(--sat)); right: calc(10px + var(--sar)); }
+dialog { max-height: calc(100svh - 20px - var(--sat) - var(--sab)); max-width: calc(100vw - 20px - var(--sal) - var(--sar)); overscroll-behavior: contain; }
+.menu { max-height: calc(100svh - 80px - var(--sat)); overflow-y: auto; }
+#splash { padding: var(--sat) var(--sar) var(--sab) var(--sal); }
+.tree-wrap { height: max(460px, calc(100svh - 200px)); }
+.chat { height: calc(100svh - 210px - var(--sat)); }
+.panel, dialog, .results, .chat-side, .msgs, .menu { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+
+/* ---------- touch screens: finger-sized targets, no iOS zoom-on-focus ---------- */
+@media (pointer: coarse) {
+  input, select, textarea, .search input, .chat-find, .act-filters select, .act-filters input { font-size: max(16px, 1rem) !important; }
+  .tbtn { min-width: 42px; height: 42px; }
+  .z-btn { width: 44px; height: 44px; }
+  .btn { min-height: 42px; }
+  .btn.small { min-height: 38px; }
+  .nav-btn { min-height: 44px; }
+  .panel-close { width: 44px; height: 44px; }
+  .results li { min-height: 44px; }
+  .node .label { cursor: pointer; }
+}
+
+/* ---------- phones and iPad portrait (bottom navigation) ---------- */
+@media (max-width: 860px) {
+  .appbar-in { padding: 8px max(12px, var(--sar)) 8px max(12px, var(--sal)); row-gap: 8px; min-height: 0; }
+  .brand { min-width: 0; flex: 1 1 auto; }
+  .brand > span, .brand b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tools { flex: none; gap: 6px; }
+  .mainnav { padding: 4px max(4px, var(--sar)) calc(4px + var(--sab)) max(4px, var(--sal)); }
+  main { padding: 12px max(10px, var(--sar)) calc(96px + var(--sab)) max(10px, var(--sal)); }
+  .toast { bottom: calc(84px + var(--sab)); }
+  .panel { padding-top: 0; max-height: calc(100svh - 24px - var(--sat)); padding-bottom: calc(8px + var(--sab)); }
+  .panel-close { top: 10px; }
+  .tree-wrap { height: max(380px, calc(100svh - 250px - var(--sat) - var(--sab))); }
+  .chat { height: calc(100svh - 240px - var(--sat) - var(--sab)); min-height: 380px; }
+  .results { min-width: 0; max-height: 55svh; overflow-y: auto; }
+  dialog { width: calc(100vw - 16px - var(--sal) - var(--sar)); }
+  #dialog-form { padding: 16px; }
+  .sec-head { flex-wrap: wrap; gap: 8px; }
+  table { display: block; overflow-x: auto; }
+}
+
+/* ---------- small phones (iPhone SE, mini, older Android) ---------- */
+@media (max-width: 400px) {
+  .appbar-in { gap: 6px; }
+  .brand img { width: 32px; height: 32px; }
+  .tbtn { min-width: 36px; padding: 0 6px; font-size: .8rem; }
+  .tools { gap: 4px; }
+  .nav-btn { font-size: .66rem; padding: 4px 2px; }
+  .user-chip { padding-right: 4px; }
+  .block { padding: 10px; border-radius: 12px; }
+  h1 { font-size: 1.25rem; }
+  .btn { padding-left: 10px; padding-right: 10px; }
+}
+
+/* ---------- phones held sideways: short screens ---------- */
+@media (max-height: 500px) and (orientation: landscape) {
+  .appbar { position: relative; }
+  .tree-wrap { height: max(300px, calc(100svh - 60px)); }
+  .panel { max-height: calc(100svh - 8px); }
+  .chat { height: max(300px, calc(100svh - 90px)); min-height: 0; }
+  #splash .splash-logo { width: min(34vmin, 160px); }
+}
+
+/* ---------- iPad portrait & large phones: use the room ---------- */
+@media (min-width: 600px) and (max-width: 860px) {
+  main { padding-left: max(20px, var(--sal)); padding-right: max(20px, var(--sar)); }
+  .block { padding: 16px; }
+  .legend { display: flex; }
+  .field-row { grid-template-columns: 1fr 1fr; }
+  /* person card slides in from the side like on a computer, rather than up from the bottom */
+  .panel { top: 0; bottom: 0; left: auto; right: 0; width: min(440px, 62vw); max-height: none; border-radius: 0; border-top: 0; border-left: 1px solid var(--line); transform: translateX(100%); padding-top: var(--sat); padding-bottom: calc(16px + var(--sab)); }
+  .panel.show { transform: none; }
+  .panel-grip { display: none; }
+  .panel-close { top: calc(10px + var(--sat)); }
+  .chat { grid-template-columns: 280px 1fr; }
+  .chat.has-open .chat-side, .chat:not(.has-open) .chat-main { display: flex; }
+  .chat-side { display: block !important; }
+  .chat-back { display: none; }
+  dialog { width: min(620px, calc(100vw - 40px)); }
+}
+
+/* ---------- iPad landscape & small laptops: top navigation must fit ---------- */
+@media (min-width: 861px) and (max-width: 1180px) {
+  .appbar-in { gap: 10px; padding-left: max(14px, var(--sal)); padding-right: max(14px, var(--sar)); }
+  .brand small { display: none; }
+  .nav-btn { padding: 8px 9px; }
+  .search { max-width: 240px; min-width: 150px; }
+  .user-chip .uname { display: none; }
+  .chat { grid-template-columns: 280px 1fr; }
+}
+@media (min-width: 861px) and (max-width: 1024px) {
+  .nav-btn > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .nav-btn { padding: 8px 11px; }
+  .search { max-width: 220px; }
+}
+
+/* tabs scroll sideways instead of squashing; footer buttons wrap */
+.foot-actions { flex-wrap: wrap; gap: 8px; }
+@media (max-width: 860px) {
+  .news-toolbar .tabs, .tabs { display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs button { flex: none; white-space: nowrap; }
+  .foot-actions .btn { flex: 1 1 240px; justify-content: center; white-space: normal; text-align: center; }
+}

@@ -166,6 +166,13 @@ service cloud.firestore {
     // Volunteers for tasks at family events. Members sign themselves up.
     // ---------- presence (who is online) ----------
     function inFamily() { return isAdmin() || isMember(); }
+    // Which branches each person left unfolded, so the tree reopens the same way for them (private to that person).
+    match /prefs/{em} {
+      allow read, delete: if signedIn() && em == email();
+      allow create, update: if signedIn() && em == email()
+         && request.resource.data.keys().hasOnly(['expanded','updatedAt'])
+         && request.resource.data.expanded is list && request.resource.data.expanded.size() <= 800;
+    }
     match /presence/{em} {
       allow read: if inFamily();
       allow create, update: if inFamily() && em == email()
