@@ -639,6 +639,7 @@ function openPanel(id) {
   if (S.user) h += btn('report', 'ghost', 'i-share', 'Share news about this person');
   if (isMember() && !dead && !isElderPerson(id) && !myNomination(id) && id !== S.myPersonId) h += btn('elder', 'ghost', 'i-people', 'Recommend as Onkungulu Yezimo');
   if (isEditor() && id !== S.rootId) h += btn('move', 'ghost', 'i-up', 'Move to another parent');
+  if (canAddChild(id) && kids.length > 1) h += btn('arrange', 'ghost', 'i-list', 'Arrange children by birth order');
   if (isEditor() && kids.length > 1) h += btn('movekids', 'ghost', 'i-up', 'Move some children');
   if (can('requests') || can('members')) h += btn('link', 'ghost', 'i-link', 'Link Google account');
   if (can('activity')) h += btn('actlog', 'ghost', 'i-list', 'Activity log');
@@ -676,7 +677,7 @@ $('#panel').addEventListener('click', e => {
   if (ph) return pickPhoto(ph.dataset.photo);
   if (go) return reveal(go.dataset.go);
   if (!act) return;
-  ({ add: () => addChild(id), edit: () => editPerson(id), move: () => moveDialog(id, false), movekids: () => moveDialog(id, true), center: () => { openBranch(id); }, sharelink: () => sharePerson(id),
+  ({ add: () => addChild(id), edit: () => editPerson(id), move: () => moveDialog(id, false), movekids: () => moveDialog(id, true), arrange: () => arrangeChildren(id), center: () => { openBranch(id); }, sharelink: () => sharePerson(id),
      claim: () => claimPerson(id), link: () => linkAccount(id), delete: () => deletePerson(id),
      help: () => offerHelp(id), actlog: () => showPersonActivity(id), report: () => shareNews(id), photo: () => pickPhoto(id), rmphoto: () => removePhoto(id), profile: () => editProfile(id), elder: () => recommendElder(id),
      makeelder: () => approveElder(id).catch(e => toast(friendlyError(e), true)),
@@ -944,6 +945,39 @@ function teamHTML() {
       <p class="help">Full admin access lets them do everything except give or remove roles; only overall admins can do that.</p></div>
     <h2 class="section-title" style="margin-top:1.4rem">Admins</h2><div class="admin-list">${admins}</div>
     <h2 class="section-title" style="margin-top:1.4rem">Helpers with selected services</h2><div class="admin-list">${staff}</div>`;
+}
+
+/* ================= birth order of children ================= */
+// Whoever may add children under a person (their own node, a node they help, editors, admins) may also put those children in birth order.
+function arrangeChildren(id) {
+  const p = P(id); let order = [...childIds(id)];
+  const draw = () => {
+    $('#ar-list').innerHTML = order.map((k, i) => `<li class="ar-row"><span class="ar-n">${i + 1}</span>
+      <span class="ar-nm">${isDead(k) ? '† ' : ''}${esc(P(k).name)}${i === 0 ? ' <span class="help">first born</span>' : i === order.length - 1 ? ' <span class="help">last born</span>' : ''}</span>
+      <button type="button" class="icon-act" data-ar-up="${i}" ${i ? '' : 'disabled'} aria-label="Move ${esc(P(k).name)} earlier" title="Earlier">▲</button>
+      <button type="button" class="icon-act" data-ar-dn="${i}" ${i < order.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(P(k).name)} later" title="Later">▼</button></li>`).join('');
+  };
+  formDialog({ title: `Birth order: children of ${p.name}`, ok: 'Save order',
+    html: `<p class="help">Put the first born at the top and the last born at the bottom. Use ▲ and ▼ to move a name.</p><ol class="ar-list" id="ar-list"></ol>`,
+    onOpen: () => {
+      draw();
+      $('#ar-list').onclick = e => {
+        const up = e.target.closest('[data-ar-up]'), dn = e.target.closest('[data-ar-dn]'); if (!up && !dn) return;
+        const i = +(up ? up.dataset.arUp : dn.dataset.arDn), j = up ? i - 1 : i + 1;
+        if (j < 0 || j >= order.length) return;
+        [order[i], order[j]] = [order[j], order[i]]; draw();
+        $('#ar-list').querySelector(`[data-ar-${up ? 'up' : 'dn'}="${j}"]:not([disabled])`)?.focus();
+      };
+    },
+    onSubmit: async () => {
+      const changed = order.filter((k, i) => P(k)?.order !== i);
+      if (!changed.length) { toast('The order is unchanged'); return; }
+      const b = writeBatch(db);
+      order.forEach((k, i) => { if (P(k)?.order !== i) b.update(doc(db, 'persons', k), { order: i, updatedAt: serverTimestamp(), updatedBy: S.user.uid }); });
+      await b.commit();
+      logAct('person.order', id, `Birth order of the children: ${order.map(k => P(k).name).join(', ')}`, p.name);
+      toast(`Birth order saved for the children of ${p.name}`);
+    } });
 }
 
 /* ================= move people to the right parent ================= */
@@ -1613,7 +1647,7 @@ $('#admin-body').addEventListener('click', async e => {
 const ACT = {
   'person.add': ['Added a person', 'i-plus', 'tree'], 'person.edit': ['Edited a person', 'i-edit', 'tree'], 'person.deceased': ['Recorded a passing', 'i-candle', 'tree'],
   'person.delete': ['Deleted from the tree', 'i-trash', 'tree'], 'photo.upload': ['Uploaded a photo', 'i-camera', 'tree'], 'photo.remove': ['Removed a photo', 'i-trash', 'tree'],
-  'profile.save': ['Updated a profile', 'i-user', 'profile'], 'person.move': ['Moved a person to another parent', 'i-up', 'tree'], 'role.request': ['Asked for an admin role', 'i-shield', 'roles'], 'role.grant': ['Gave an admin role', 'i-shield', 'roles'], 'role.remove': ['Removed an admin role', 'i-shield', 'roles'], 'role.decline': ['Declined an admin role request', 'i-close', 'roles'], 'settings.save': ['Changed app settings', 'i-tool', 'admin'], 'broadcast.send': ['Sent an announcement to everyone', 'i-ring', 'admin'], 'broadcast.delete': ['Removed an announcement', 'i-trash', 'admin'], 'push.on': ['Turned on notifications', 'i-ring', 'profile'], 'push.off': ['Turned off notifications', 'i-ring', 'profile'],
+  'profile.save': ['Updated a profile', 'i-user', 'profile'], 'person.move': ['Moved a person to another parent', 'i-up', 'tree'], 'person.order': ['Arranged children by birth order', 'i-list', 'tree'], 'role.request': ['Asked for an admin role', 'i-shield', 'roles'], 'role.grant': ['Gave an admin role', 'i-shield', 'roles'], 'role.remove': ['Removed an admin role', 'i-shield', 'roles'], 'role.decline': ['Declined an admin role request', 'i-close', 'roles'], 'settings.save': ['Changed app settings', 'i-tool', 'admin'], 'broadcast.send': ['Sent an announcement to everyone', 'i-ring', 'admin'], 'broadcast.delete': ['Removed an announcement', 'i-trash', 'admin'], 'push.on': ['Turned on notifications', 'i-ring', 'profile'], 'push.off': ['Turned off notifications', 'i-ring', 'profile'],
   'claim.request': ['Asked to be verified', 'i-me', 'access'], 'claim.approve': ['Verified a member', 'i-check', 'access'], 'claim.reject': ['Rejected a verification', 'i-close', 'access'],
   'account.link': ['Linked an account', 'i-link', 'access'], 'account.unlink': ['Removed member access', 'i-close', 'access'],
   'help.request': ['Offered to help', 'i-help', 'access'], 'help.approve': ['Approved a helper', 'i-check', 'access'], 'help.reject': ['Declined a helper', 'i-close', 'access'], 'help.revoke': ['Removed helper access', 'i-close', 'access'],

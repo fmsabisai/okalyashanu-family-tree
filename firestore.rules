@@ -45,7 +45,11 @@ service cloud.firestore {
       allow update: if (sameDeleted() || isAdmin()) && (isEditor() || (
             (manages(resource.data.parentId) || manages(pid))
          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','note','married','spouse','updatedAt','updatedBy'])
-         && validPerson(request.resource.data)));
+         && validPerson(request.resource.data))
+         // Whoever adds children under a node may also put them in birth order.
+         || (manages(resource.data.parentId)
+         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['order','updatedAt','updatedBy'])
+         && request.resource.data.order is int && request.resource.data.order >= 0 && request.resource.data.order < 1000));
       allow delete: if isAdmin();
     }
 
