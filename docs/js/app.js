@@ -1273,13 +1273,15 @@ function matchClaim(x) {
     } });
 }
 function claimPerson(id) {
-  const p = P(id);
+  const p = P(id), vr = voiceRecorder('cv');
   formDialog({
     title: `Are you ${p.name}?`, ok: 'Send to admin', okClass: 'accent',
     html: `<p>The family admin will verify that your Google account (<strong>${esc(S.user.email)}</strong>) belongs to <strong>${esc(p.name)}</strong>. After that you can add and edit your children and their photos.</p>`,
     fields: [{ name: 'message', label: 'Message to the admin (optional)', type: 'textarea', help: 'e.g. your parents’ names, to help the admin confirm' }],
+    after: vr.html, onOpen: () => vr.bind(),
     onSubmit: async v => {
-      await setDoc(doc(db, 'claims', S.email), { personId: id, personName: p.name, displayName: S.user.displayName || '', message: (v.message || '').trim().slice(0, 500), createdAt: serverTimestamp() }, { merge: true }); notifyServer('claim', S.email);
+      if (vr.busy()) { toast('Tap STOP to finish your voice note first', true); return false; }
+      await setDoc(doc(db, 'claims', S.email), { personId: id, personName: p.name, displayName: S.user.displayName || '', message: (v.message || '').trim().slice(0, 500), ...(await saveVoice({ name: S.user.displayName || p.name, voice: vr.get() })), createdAt: serverTimestamp() }, { merge: true }); notifyServer('claim', S.email);
       S.myClaim = { personId: id, personName: p.name }; logAct('claim.request', id, 'Said: this is me');
       toast('Thank you! Your request was sent to the admin'); renderBanner(); openPanel(id);
     }
@@ -1287,7 +1289,7 @@ function claimPerson(id) {
 }
 function findMyself() {
   if (!S.user) return signIn();
-  let chosen = null;
+  let chosen = null; const vr = voiceRecorder('fv');
   formDialog({
     title: 'Find yourself in the family tree', ok: 'Send to admin', okClass: 'accent',
     html: `<p>Search for <strong>your own name</strong>. The admin will verify you, then you can add and edit your children.</p>
@@ -1295,7 +1297,9 @@ function findMyself() {
       <div class="pick-results" id="me-res"></div>
       <button type="button" class="btn ghost" id="me-join" style="width:100%;min-height:46px;margin:4px 0 10px"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>I am not in the tree yet</button>`,
     fields: [{ name: 'message', label: 'Message to the admin (optional)', type: 'textarea', help: 'e.g. your parents’ names, to help the admin confirm' }],
+    after: vr.html,
     onOpen: () => {
+      vr.bind();
       const q = $('#me-q'), res = $('#me-res');
       $('#me-join').onclick = () => joinTree({ name: S.user?.displayName || '' });
       q.oninput = () => {
@@ -1310,7 +1314,8 @@ function findMyself() {
     },
     onSubmit: async v => {
       if (!chosen) { toast('Please select your name from the list', true); return false; }
-      await setDoc(doc(db, 'claims', S.email), { personId: chosen, personName: P(chosen).name, displayName: S.user.displayName || '', message: (v.message || '').trim().slice(0, 500), createdAt: serverTimestamp() }, { merge: true }); notifyServer('claim', S.email);
+      if (vr.busy()) { toast('Tap STOP to finish your voice note first', true); return false; }
+      await setDoc(doc(db, 'claims', S.email), { personId: chosen, personName: P(chosen).name, displayName: S.user.displayName || '', message: (v.message || '').trim().slice(0, 500), ...(await saveVoice({ name: S.user.displayName || P(chosen).name, voice: vr.get() })), createdAt: serverTimestamp() }, { merge: true }); notifyServer('claim', S.email);
       S.myClaim = { personId: chosen, personName: P(chosen).name }; logAct('claim.request', chosen, 'Said: this is me');
       toast('Thank you! The admin will verify you soon'); renderBanner(); reveal(chosen);
     }
@@ -1648,7 +1653,7 @@ function shareVoice(x) {
       const to = [...document.querySelectorAll('[data-vs]:checked')].map(i => i.dataset.vs);
       if (!to.length) { toast('Tick at least one member', true); return false; }
       await updateDoc(doc(db, 'voiceNotes', x.voiceId), { shared: arrayUnion(...to) });
-      const text = `🎙 Voice note from ${who}, who asked to be added to the family tree.`, refs = [];
+      const text = `🎙 Voice note from ${who}, ${x.joinNew ? 'who asked to be added to the family tree' : `who says they are ${x.personName || 'in the family tree'}`}.`, refs = [];
       const myName = (S.myPersonId && P(S.myPersonId)?.name) || S.user.displayName || '';
       for (const em of to) {
         const cid = chatIdFor(em);
@@ -1707,6 +1712,7 @@ function renderAdmin() {
         ${x.motherName ? `<div class="what">Mother: <strong>${esc(x.motherName)}</strong></div>` : ''}
         ${x.descendants ? `<p class="msg"><strong>Children / grandchildren:</strong> ${esc(x.descendants)}</p>` : ''}
         ${x.message ? `<p class="msg">${esc(x.message)}</p>` : ''}
+        ${voiceAdminHTML(x)}
         <div class="row"><button class="btn small success" data-approve="${esc(x.email)}"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Verify</button>
           ${x.personId ? `<button class="btn small ghost" data-view="${esc(x.personId)}">View in tree</button>` : ''}
           <button class="btn small danger" data-reject="${esc(x.email)}">Reject</button></div></div>`}`).join('') : '<p class="empty-note">No pending requests.</p>'}</div>
