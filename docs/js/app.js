@@ -1151,19 +1151,21 @@ function chainLineHTML(name, chain) {
 // "I am not in the tree yet": full name, the line back towards generation 1, notes, children; review, then send.
 function joinTree(st = {}) {
   if (!S.user) return signIn();
-  const ch = chainEditor('jc', st.chain || (st.parentName ? [{ name: st.parentName, id: st.parentId }] : [])), kids = namePills('jk', st.children || []);
+  const ch = chainEditor('jc', st.chain || (st.parentName ? [{ name: st.parentName, id: st.parentId }] : [])), kids = namePills('jk', st.children || []), vr = voiceRecorder('jv', st.voice);
   formDialog({ title: 'Ask to be added to the family tree', ok: 'Review and send', okClass: 'accent',
     html: `<p class="lead">Tell the admin who you are and where you come from. The admin adds you (and your children) to the tree and accepts you.</p>
+      ${vr.html}
       <div class="field"><label for="jt-name">Your full name</label><input id="jt-name" maxlength="80" autocomplete="name" value="${esc(st.name || '')}"></div>
       ${ch.html}
       <div class="field"><label for="jt-lin">Anything else that helps (optional)</label><textarea id="jt-lin" rows="2" maxlength="1000" placeholder="e.g. village, clan, other relatives in the tree">${esc(st.lineage || '')}</textarea></div>
       ${kids.html}`,
-    onOpen: () => { ch.bind(); kids.bind(); },
+    onOpen: () => { ch.bind(); kids.bind(); vr.bind(); },
     onSubmit: async () => {
+      if (vr.busy()) { toast('Tap STOP to finish your voice note first', true); return false; }
       const name = clean($('#jt-name').value).slice(0, 80), chain = ch.get(), children = kids.get(), lineage = String($('#jt-lin').value || '').trim().slice(0, 1000);
       if (!name) { toast('Please type your full name', true); return false; }
       if (!chain.length) { toast('Please give at least your mother or father', true); return false; }
-      setTimeout(() => joinReview({ name, chain, lineage, children }), 0); return false;
+      setTimeout(() => joinReview({ name, chain, lineage, children, voice: vr.get() }), 0); return false;
     } });
 }
 function joinReview(st) {
@@ -1173,12 +1175,13 @@ function joinReview(st) {
         ${best ? `<div class="sug" style="margin-top:.6rem"><span><span class="help">The app suggests placing you under</span><br>${recHTML(best, st.chain)}</span></div>` : ''}
         ${st.lineage ? `<p class="msg"><strong>Also:</strong> ${esc(st.lineage)}</p>` : ''}
         <div class="what" style="margin-top:.4rem">${st.children.length ? `Your children (${st.children.length}):` : 'No children listed'}</div>
-        <div class="jpills">${st.children.map(c => `<span class="jpill">${esc(c)}</span>`).join('')}</div></div>
+        <div class="jpills">${st.children.map(c => `<span class="jpill">${esc(c)}</span>`).join('')}</div>
+        ${st.voice ? `<div class="what" style="margin-top:.6rem">🎙 Your voice note (${fmtSecs(st.voice.secs)}). Only the admin hears it; it is deleted after 24 hours.</div><audio controls preload="metadata" id="jr-audio" style="width:100%;margin-top:.3rem"></audio>` : ''}</div>
       <button type="button" class="btn ghost small" id="jr-edit"><svg class="ico" aria-hidden="true"><use href="#i-edit"/></svg>Change something</button>`,
-    onOpen: () => { $('#jr-edit').onclick = () => joinTree(st); },
+    onOpen: () => { $('#jr-edit').onclick = () => joinTree(st); if (st.voice) $('#jr-audio').src = st.voice.audio; },
     onSubmit: async () => {
       const c0 = st.chain[0];
-      const data = { personId: '', personName: '', displayName: st.name, joinNew: true, parentId: c0.id || '', parentName: c0.name, chain: st.chain, lineage: st.lineage, children: st.children, message: '', createdAt: serverTimestamp() };
+      const data = { personId: '', personName: '', displayName: st.name, joinNew: true, parentId: c0.id || '', parentName: c0.name, chain: st.chain, lineage: st.lineage, children: st.children, message: '', ...(await saveVoice(st)), createdAt: serverTimestamp() };
       await setDoc(doc(db, 'claims', S.email), data);
       S.myClaim = data; notifyServer('claim', S.email);
       logAct('claim.request', c0.id || '', `Asked to be added: ${[st.name, ...st.chain.map(c => c.name)].join(' ← ')}${st.children.length ? ` (with ${st.children.length} child${st.children.length === 1 ? '' : 'ren'})` : ''}`, st.name);
@@ -1529,6 +1532,156 @@ $('#news-body').addEventListener('click', async e => {
   } catch (err) { toast(friendlyError(err), true); } finally { t.disabled = false; }
 });
 
+/* ================= ITUMBULA: voice notes from people asking to join ================= */
+// A new relative can tell their story in their own voice (up to 1 minute). The note is kept in Firestore
+// (no paid storage needed) and lives 24 hours: the rules stop anyone opening it after that, chats hide it,
+// and the admin's app deletes it together with the chat messages it was sent in.
+const VOICE_MAX = 60, VOICE_TTL = 24 * 3600 * 1000, VOICE_CHARS = 900000;
+const fmtSecs = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const leftText = t => t >= 3600000 ? `in ${Math.floor(t / 3600000)} h` : `in ${Math.max(1, Math.ceil(t / 60000))} min`;
+function voiceRecorder(pre, init) {
+  let note = init || null, rec = null, stream = null, timer = null, t0 = 0;
+  const html = `<div class="itumbula" id="${pre}-vr"></div>`;
+  const draw = () => {
+    const box = $(`#${pre}-vr`); if (!box) return;
+    if (rec) box.innerHTML = `<button type="button" class="itu-btn rec" data-vr="stop"><span class="itu-big">■ STOP</span><span class="itu-time" id="${pre}-vt">0:00 / 1:00</span></button>
+      <p class="itu-sub">Recording… tap to stop when you have finished.</p>`;
+    else if (note) {
+      box.innerHTML = `<div class="itu-done"><strong>🎙 Your voice note (${fmtSecs(note.secs)})</strong><audio controls preload="metadata"></audio>
+        <div class="row"><button type="button" class="btn small ghost" data-vr="again">Record again</button><button type="button" class="btn small danger" data-vr="remove">Remove</button></div>
+        <p class="help">Only the admin hears it, and it is deleted after 24 hours.</p></div>`;
+      box.querySelector('audio').src = note.audio;
+    } else box.innerHTML = `<button type="button" class="itu-btn" data-vr="start" aria-describedby="${pre}-vs"><span class="itu-big">ITUMBULA</span></button>
+      <p class="itu-sub" id="${pre}-vs">Popya kutya ongweye lye, owa valwa kulye</p>
+      <p class="help itu-help">Tap and tell your story in your own voice (up to 1 minute). It is deleted after 24 hours.</p>`;
+  };
+  const halt = () => { clearInterval(timer); stream?.getTracks().forEach(t => t.stop()); stream = null; };
+  const start = async () => {
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('This phone or browser cannot record sound. Please write your story instead.', true);
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch { return toast('Please allow the microphone so you can record your voice note', true); }
+    const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm'].find(t => MediaRecorder.isTypeSupported?.(t)) || '';
+    const chunks = [];
+    try { rec = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 24000 }); }
+    catch { rec = new MediaRecorder(stream); }
+    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = async () => {
+      halt(); const secs = Math.min(VOICE_MAX, Math.round((Date.now() - t0) / 1000)); rec = null;
+      const blob = new Blob(chunks, { type: (chunks[0]?.type || type || 'audio/webm').split(';')[0] });
+      const audio = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result)); fr.onerror = () => r(''); fr.readAsDataURL(blob); });
+      if (!audio.startsWith('data:audio/') || secs < 1) { note = null; toast('Nothing was recorded. Please try again.', true); }
+      else if (audio.length > VOICE_CHARS) { note = null; toast('The voice note is too big. Please record a shorter one.', true); }
+      else note = { audio, secs };
+      draw();
+    };
+    rec.start(1000); t0 = Date.now(); draw();
+    timer = setInterval(() => {
+      const s = Math.floor((Date.now() - t0) / 1000), el = $(`#${pre}-vt`);
+      if (el) el.textContent = `${fmtSecs(Math.min(s, VOICE_MAX))} / 1:00`;
+      if (s >= VOICE_MAX && rec?.state === 'recording') rec.stop();
+    }, 250);
+  };
+  const bind = () => {
+    draw();
+    $(`#${pre}-vr`).onclick = e => {
+      const a = e.target.closest('[data-vr]')?.dataset.vr;
+      if (a === 'start' || a === 'again') start();
+      else if (a === 'stop' && rec?.state === 'recording') rec.stop();
+      else if (a === 'remove') { note = null; draw(); }
+    };
+    // Closing the window while recording throws the recording away and frees the microphone.
+    $('#dialog').addEventListener('close', () => { if (rec) { rec.onstop = null; if (rec.state === 'recording') rec.stop(); rec = null; halt(); } }, { once: true });
+  };
+  return { html, bind, get: () => note, busy: () => !!rec };
+}
+// Saves the recorded note (if any) and returns the fields to keep on the request.
+async function saveVoice(st) {
+  if (!st.voice) return {};
+  const exp = Timestamp.fromMillis(Date.now() + VOICE_TTL);
+  const ref = await addDoc(collection(db, 'voiceNotes'), { by: S.email, byName: st.name, audio: st.voice.audio, secs: st.voice.secs, shared: [], msgs: [], createdAt: serverTimestamp(), expiresAt: exp });
+  return { voiceId: ref.id, voiceExp: exp, voiceSecs: st.voice.secs };
+}
+const voiceCache = new Map();
+let voiceAudio = null;
+const voicePlaying = id => !!voiceAudio && voiceAudio.dataset.id === id && !voiceAudio.paused;
+const vpBtn = (id, secs) => `<button type="button" class="btn small vplay" data-vplay="${esc(id)}">${voicePlaying(id) ? '⏸ Pause' : '▶ Play'} voice note${secs ? ` (${fmtSecs(secs)})` : ''}</button>`;
+function updateVpButtons() { document.querySelectorAll('[data-vplay]').forEach(b => { b.textContent = b.textContent.replace(/^(▶ Play|⏸ Pause)/, voicePlaying(b.dataset.vplay) ? '⏸ Pause' : '▶ Play'); }); }
+async function playVoice(id, btn) {
+  if (voicePlaying(id)) { voiceAudio.pause(); return; }
+  if (voiceAudio && voiceAudio.dataset.id === id && voiceAudio.currentTime > 0 && !voiceAudio.ended) { voiceAudio.play(); return; }
+  voiceAudio?.pause();
+  if (btn) btn.disabled = true;
+  try {
+    let v = voiceCache.get(id);
+    if (!v) {
+      const s = await getDoc(doc(db, 'voiceNotes', id)).catch(e => { if (e.code === 'permission-denied') return null; throw e; });
+      v = s?.exists() ? s.data() : null;
+      if (v) voiceCache.set(id, v);
+    }
+    if (!v || ms(v.expiresAt) <= Date.now() || !String(v.audio || '').startsWith('data:audio/')) return toast('This voice note has expired (voice notes last 24 hours)', true);
+    voiceAudio = new Audio(); voiceAudio.dataset.id = id; voiceAudio.src = v.audio;
+    voiceAudio.onplay = voiceAudio.onpause = voiceAudio.onended = updateVpButtons;
+    await voiceAudio.play();
+  } catch (e) { toast(friendlyError(e), true); }
+  finally { if (btn) btn.disabled = false; updateVpButtons(); }
+}
+function voiceAdminHTML(x) {
+  if (!x.voiceId) return '';
+  const left = ms(x.voiceExp) - Date.now();
+  if (left <= 0) return '<div class="what">🎙 Their voice note has expired (voice notes last 24 hours).</div>';
+  return `<div class="voice-box"><span class="what">🎙 <strong>ITUMBULA</strong>: they told their story in a voice note.</span>
+    <div class="row">${vpBtn(x.voiceId, x.voiceSecs)}<button type="button" class="btn small ghost" data-vshare="${esc(x.email)}"><svg class="ico" aria-hidden="true"><use href="#i-send"/></svg>Send to members' chats</button></div>
+    <span class="what">Deleted ${leftText(left)}, also from the chats it was sent to.</span></div>`;
+}
+// Admin: send the voice note into the chats of chosen members.
+function shareVoice(x) {
+  if (!x?.voiceId) return;
+  const left = ms(x.voiceExp) - Date.now(); if (left <= 0) return toast('This voice note has expired', true);
+  const list = S.members.filter(m => m.email && m.email !== S.email && m.email !== x.email).sort((a, b) => personName(a.email).localeCompare(personName(b.email)));
+  const who = x.displayName || 'a relative';
+  formDialog({ title: `Send ${who}'s voice note`, ok: 'Send', okClass: 'accent',
+    html: `<p class="help">It goes to the chats of the members you tick, and disappears for everyone ${leftText(left)}.</p>
+      <input type="search" id="vs-q" class="chat-find" placeholder="Search family members…" aria-label="Search family members">
+      <div class="vs-list">${list.map((m, i) => `<div class="field check" data-vsn="${esc(personName(m.email).toLowerCase())}"><input type="checkbox" id="vs-${i}" data-vs="${esc(m.email)}"><label for="vs-${i}">${esc(personName(m.email))}</label></div>`).join('') || '<p class="empty-note">No verified members yet.</p>'}</div>`,
+    onOpen: () => { $('#vs-q').oninput = e => { const q = e.target.value.trim().toLowerCase(); document.querySelectorAll('[data-vsn]').forEach(r => { r.hidden = !!q && !r.dataset.vsn.includes(q); }); }; },
+    onSubmit: async () => {
+      const to = [...document.querySelectorAll('[data-vs]:checked')].map(i => i.dataset.vs);
+      if (!to.length) { toast('Tick at least one member', true); return false; }
+      await updateDoc(doc(db, 'voiceNotes', x.voiceId), { shared: arrayUnion(...to) });
+      const text = `🎙 Voice note from ${who}, who asked to be added to the family tree.`, refs = [];
+      const myName = (S.myPersonId && P(S.myPersonId)?.name) || S.user.displayName || '';
+      for (const em of to) {
+        const cid = chatIdFor(em);
+        await setDoc(doc(db, 'chats', cid), { members: [S.email, em].sort(), names: { [S.email]: myName, [em]: personName(em) } }, { merge: true });
+        const r = await addDoc(collection(db, 'chats', cid, 'messages'), { from: S.email, text, voiceId: x.voiceId, voiceExp: x.voiceExp, at: serverTimestamp() });
+        refs.push(`${cid}/${r.id}`);
+        await setDoc(doc(db, 'chats', cid), { lastText: '🎙 Voice note', lastAt: serverTimestamp(), lastFrom: S.email, seen: { [S.email]: serverTimestamp() } }, { merge: true });
+      }
+      await updateDoc(doc(db, 'voiceNotes', x.voiceId), { msgs: arrayUnion(...refs) });
+      logAct('voice.share', '', `Sent ${who}'s voice note to ${to.map(personName).join(', ')}`, who);
+      toast(`Voice note sent to ${to.length === 1 ? personName(to[0]) : to.length + ' members'}`);
+    } });
+}
+// Admin's app: delete voice notes older than 24 hours, and the chat messages they were sent in.
+async function cleanupVoiceNotes() {
+  if (!can('requests')) return;
+  let s; try { s = await getDocs(query(collection(db, 'voiceNotes'), where('expiresAt', '<=', Timestamp.now()), limit(40))); }
+  catch (e) { return console.warn('voice cleanup', e.code || e); }
+  for (const d of s.docs) {
+    for (const ref of d.data().msgs || []) {
+      const [cid, mid] = String(ref).split('/'); if (!cid || !mid) continue;
+      await deleteDoc(doc(db, 'chats', cid, 'messages', mid)).catch(() => {});
+      if (String(S.chats.get(cid)?.lastText || '').startsWith('🎙')) await setDoc(doc(db, 'chats', cid), { lastText: '' }, { merge: true }).catch(() => {});
+    }
+    voiceCache.delete(d.id);
+    await deleteDoc(d.ref).catch(e => console.warn('voice delete', e.code || e));
+  }
+}
+let voiceTimer = null;
+function startVoiceCleanup() { clearInterval(voiceTimer); setTimeout(cleanupVoiceNotes, 8000); voiceTimer = setInterval(cleanupVoiceNotes, 3600000); }
+// An open chat hides a voice note the minute it expires.
+setInterval(() => { if (S.view === 'chat' && S.chatMsgs?.some(m => m.voiceId && ms(m.voiceExp) <= Date.now())) renderChatMain(); }, 60000);
+
 /* ================= admin desk ================= */
 function renderAdmin() {
   if (!hasDesk()) { $('#admin-body').innerHTML = emptyCard('i-shield', 'Only the family admin can open this page.'); return; }
@@ -1544,6 +1697,7 @@ function renderAdmin() {
         ${chainLineHTML(x.displayName || '', claimChain(x))}
         ${(r => r ? `<div class="what">App suggestion: under <strong>${esc(P(r.id).name)}</strong> (${r.hits} of ${r.checked} names match)</div>` : '<div class="what">No match found by the app: choose the place yourself.</div>')(suggestPlaces(claimChain(x))[0])}
         ${x.lineage ? `<p class="msg"><strong>Also:</strong> ${esc(x.lineage)}</p>` : ''}
+        ${voiceAdminHTML(x)}
         ${(x.children || []).length ? `<div class="what">Children:</div><div class="jpills">${x.children.map(c => `<span class="jpill">${esc(c)}</span>`).join('')}</div>` : ''}
         <div class="row"><button class="btn small success" data-addjoin="${esc(x.email)}"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Review suggestion and add</button>
           <button class="btn small ghost" data-matchjoin="${esc(x.email)}">Already in the tree</button>
@@ -1604,6 +1758,8 @@ $('#admin-body').addEventListener('click', async e => {
     if (d.tab) { S.adminTab = d.tab; renderAdmin(); return; }
     if (d.actmore) { S.actLim = (S.actLim || 200) + 200; loadActivity(true); return; }
     if (d.view) { if (S.persons.has(d.view)) reveal(d.view); return; }
+    if (d.vplay) { playVoice(d.vplay, t); return; }
+    if (d.vshare) { shareVoice(S.claims.find(y => y.email === d.vshare)); return; }
     if (d.actof) { showAccountActivity(d.actof); return; }
     if (d.rrok) { grantRole(d.rrok, S.roleReqs.find(y => y.email === d.rrok) || {}); return; }
     if (d.giverole) { grantRole(d.giverole); return; }
@@ -1648,7 +1804,7 @@ const ACT = {
   'person.add': ['Added a person', 'i-plus', 'tree'], 'person.edit': ['Edited a person', 'i-edit', 'tree'], 'person.deceased': ['Recorded a passing', 'i-candle', 'tree'],
   'person.delete': ['Deleted from the tree', 'i-trash', 'tree'], 'photo.upload': ['Uploaded a photo', 'i-camera', 'tree'], 'photo.remove': ['Removed a photo', 'i-trash', 'tree'],
   'profile.save': ['Updated a profile', 'i-user', 'profile'], 'person.move': ['Moved a person to another parent', 'i-up', 'tree'], 'person.order': ['Arranged children by birth order', 'i-list', 'tree'], 'role.request': ['Asked for an admin role', 'i-shield', 'roles'], 'role.grant': ['Gave an admin role', 'i-shield', 'roles'], 'role.remove': ['Removed an admin role', 'i-shield', 'roles'], 'role.decline': ['Declined an admin role request', 'i-close', 'roles'], 'settings.save': ['Changed app settings', 'i-tool', 'admin'], 'broadcast.send': ['Sent an announcement to everyone', 'i-ring', 'admin'], 'broadcast.delete': ['Removed an announcement', 'i-trash', 'admin'], 'push.on': ['Turned on notifications', 'i-ring', 'profile'], 'push.off': ['Turned off notifications', 'i-ring', 'profile'],
-  'claim.request': ['Asked to be verified', 'i-me', 'access'], 'claim.approve': ['Verified a member', 'i-check', 'access'], 'claim.reject': ['Rejected a verification', 'i-close', 'access'],
+  'claim.request': ['Asked to be verified', 'i-me', 'access'], 'voice.share': ['Sent a voice note to members', 'i-send', 'access'], 'claim.approve': ['Verified a member', 'i-check', 'access'], 'claim.reject': ['Rejected a verification', 'i-close', 'access'],
   'account.link': ['Linked an account', 'i-link', 'access'], 'account.unlink': ['Removed member access', 'i-close', 'access'],
   'help.request': ['Offered to help', 'i-help', 'access'], 'help.approve': ['Approved a helper', 'i-check', 'access'], 'help.reject': ['Declined a helper', 'i-close', 'access'], 'help.revoke': ['Removed helper access', 'i-close', 'access'],
   'elder.recommend': ['Recommended Onkungulu Yezimo', 'i-people', 'roles'], 'elder.approve': ['Approved Onkungulu Yezimo', 'i-check', 'roles'],
@@ -2342,11 +2498,11 @@ function renderChatMain() {
   const draft = main.querySelector('#chat-text')?.value || '';
   const hadFocus = document.activeElement?.id === 'chat-text';
   let lastDay = '';
-  const msgs = S.chatMsgs.map(m => {
+  const msgs = S.chatMsgs.filter(m => !m.voiceId || ms(m.voiceExp) > Date.now()).map(m => {
     const t = m.at?.toDate?.() || new Date(), day = t.toDateString();
     const sep = day !== lastDay ? `<div class="day-sep">${esc(t.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }))}</div>` : '';
     lastDay = day;
-    return `${sep}<div class="msg ${m.from === S.email ? 'me' : 'them'}"><p>${esc(m.text)}</p><time>${t.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</time></div>`;
+    return `${sep}<div class="msg ${m.from === S.email ? 'me' : 'them'}"><p>${esc(m.text)}</p>${m.voiceId ? `<div class="msg-voice">${vpBtn(m.voiceId)}<small>Disappears ${leftText(ms(m.voiceExp) - Date.now())}</small></div>` : ''}<time>${t.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</time></div>`;
   }).join('');
   main.innerHTML = `<header class="chat-h"><button class="icon-act chat-back" data-c="back" aria-label="Back to conversations"><svg class="ico" aria-hidden="true"><use href="#i-up"/></svg></button>
       ${avatarFor(em)}<div class="conv-t"><b>${esc(personName(em))}</b><small class="${isOnline(em) ? 'is-on' : ''}">${esc(lastSeenText(em))}</small></div>
@@ -2372,6 +2528,7 @@ $('#chat-body').addEventListener('click', e => {
   if (t.dataset.c === 'back') { S.chatOpen = null; closeChatFeed(); renderChat(); }
   else if (t.dataset.c === 'signin') signIn();
   else if (t.dataset.c === 'findme') findMyself();
+  else if (t.dataset.vplay) playVoice(t.dataset.vplay, t);
   else if (t.dataset.open) openPanel(t.dataset.open);
 });
 document.addEventListener('click', e => {
@@ -2552,6 +2709,7 @@ function startRoleFeeds() {
     feed('mine', query(annCol, where('createdByEmail', '==', S.email)));
   }
   if (can('requests')) {
+    startVoiceCleanup();
     roleUnsubs.push(onSnapshot(collection(db, 'claims'), s => { S.claims = s.docs.map(d => ({ email: d.id, ...d.data() })); rerenderViews(); }, err));
     roleUnsubs.push(onSnapshot(collection(db, 'helpRequests'), s => { S.helpReqs = s.docs.map(d => ({ id: d.id, ...d.data() })); rerenderViews(); }, err));
   }

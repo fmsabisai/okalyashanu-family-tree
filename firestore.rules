@@ -103,7 +103,7 @@ service cloud.firestore {
     match /claims/{e} {
       allow read: if signedIn() && (e == email() || can('requests'));
       allow create, update: if signedIn() && e == email()
-         && request.resource.data.keys().hasOnly(['personId','personName','displayName','message','motherName','descendants','joinNew','parentId','parentName','lineage','children','chain','createdAt'])
+         && request.resource.data.keys().hasOnly(['personId','personName','displayName','message','motherName','descendants','joinNew','parentId','parentName','lineage','children','chain','voiceId','voiceExp','voiceSecs','createdAt'])
          && request.resource.data.personId is string
          && (!('message' in request.resource.data) || str(request.resource.data.message, 500))
          && (!('motherName' in request.resource.data) || str(request.resource.data.motherName, 80))
@@ -114,7 +114,10 @@ service cloud.firestore {
          && (!('lineage' in request.resource.data) || str(request.resource.data.lineage, 1000))
          && (!('joinNew' in request.resource.data) || request.resource.data.joinNew is bool)
          && (!('children' in request.resource.data) || (request.resource.data.children is list && request.resource.data.children.size() <= 30))
-         && (!('chain' in request.resource.data) || (request.resource.data.chain is list && request.resource.data.chain.size() <= 20));
+         && (!('chain' in request.resource.data) || (request.resource.data.chain is list && request.resource.data.chain.size() <= 20))
+         && (!('voiceId' in request.resource.data) || str(request.resource.data.voiceId, 64))
+         && (!('voiceExp' in request.resource.data) || request.resource.data.voiceExp is timestamp)
+         && (!('voiceSecs' in request.resource.data) || request.resource.data.voiceSecs is number);
       allow delete: if signedIn() && (e == email() || can('requests'));
     }
 
@@ -252,6 +255,24 @@ service cloud.firestore {
     // ---------- one-to-one chat ----------
     function okChat(d) { return d.keys().hasOnly(['members','names','lastText','lastAt','lastFrom','seen'])
        && (!('lastText' in d) || str(d.lastText, 200)); }
+    // ITUMBULA: a new relative's spoken story (about 1 minute). It lives 24 hours: after that only the request
+    // admins can read it (so their app can delete it and the chat messages it was sent in).
+    match /voiceNotes/{vid} {
+      allow read: if can('requests') || (signedIn() && request.time < resource.data.expiresAt
+                       && (resource.data.by == email() || email() in resource.data.shared));
+      allow create: if signedIn() && request.resource.data.by == email()
+         && request.resource.data.keys().hasOnly(['by','byName','audio','secs','shared','msgs','createdAt','expiresAt'])
+         && str(request.resource.data.byName, 80) && str(request.resource.data.audio, 950000)
+         && request.resource.data.secs is number && request.resource.data.secs <= 65
+         && request.resource.data.shared == [] && request.resource.data.msgs == []
+         && request.resource.data.createdAt == request.time
+         && request.resource.data.expiresAt is timestamp && request.resource.data.expiresAt <= request.time + duration.value(25, 'h');
+      allow update: if can('requests') && request.time < resource.data.expiresAt
+         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['shared','msgs'])
+         && request.resource.data.shared is list && request.resource.data.shared.size() <= 300
+         && request.resource.data.msgs is list && request.resource.data.msgs.size() <= 300;
+      allow delete: if can('requests') || (signedIn() && (resource.data.by == email() || request.time >= resource.data.expiresAt));
+    }
     match /chats/{cid} {
       allow read: if (isGoogle() && request.auth.token.email in resource.data.members) || (isDevice() && ('device:' + request.auth.uid) in resource.data.members);
       allow create: if inFamily()
@@ -266,10 +287,11 @@ service cloud.firestore {
       match /messages/{mid} {
         allow read: if signedIn() && email() in get(/databases/$(db)/documents/chats/$(cid)).data.members;
         allow create: if inFamily() && email() in get(/databases/$(db)/documents/chats/$(cid)).data.members
-           && request.resource.data.keys().hasOnly(['from','text','at'])
+           && request.resource.data.keys().hasOnly(['from','text','at','voiceId','voiceExp'])
            && request.resource.data.from == email()
-           && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000;
-        allow delete: if isAdmin() || (signedIn() && resource.data.from == email());
+           && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
+           && (!('voiceId' in request.resource.data) || (can('requests') && str(request.resource.data.voiceId, 64) && request.resource.data.voiceExp is timestamp));
+        allow delete: if isAdmin() || (signedIn() && resource.data.from == email()) || (can('requests') && 'voiceId' in resource.data);
       }
     }
 

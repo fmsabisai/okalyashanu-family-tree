@@ -736,3 +736,27 @@ body.tree-full .searchband, body.tree-full .tree-tools, body.tree-full .zoom-ctr
 .ar-n { width: 24px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); flex: none; }
 .ar-nm { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ar-row .icon-act[disabled] { opacity: .3; pointer-events: none; }
+
+/* ITUMBULA voice notes */
+.itumbula { margin: 6px 0 16px; text-align: center; }
+.itu-btn { width: 100%; min-height: 92px; border: 0; border-radius: 18px; background: #d0161b; color: #fff; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  box-shadow: 0 8px 22px rgba(208,22,27,.35); transition: transform .12s, background .12s; }
+.itu-btn:hover { background: #b51217; } .itu-btn:active { transform: scale(.98); }
+.itu-btn:focus-visible { outline: 3px solid #ffb3b5; outline-offset: 3px; }
+.itu-big { font: 800 clamp(1.9rem, 7vw, 2.6rem)/1 var(--font); letter-spacing: .1em; }
+.itu-time { font: 600 1rem/1 var(--font); font-variant-numeric: tabular-nums; }
+.itu-btn.rec { animation: itu-pulse 1.3s ease-in-out infinite; }
+.itu-btn.rec .itu-big { font-size: 1.6rem; }
+@keyframes itu-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(208,22,27,.45); } 50% { box-shadow: 0 0 0 12px rgba(208,22,27,0); } }
+@media (prefers-reduced-motion: reduce) { .itu-btn.rec { animation: none; } }
+.itu-sub { margin: .55rem 0 0; font-size: .98rem; font-style: italic; font-weight: 500; color: var(--ink); }
+.itu-help { margin: .25rem 0 0; }
+.itu-done { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; text-align: left; }
+.itu-done audio { width: 100%; }
+.voice-box { display: grid; gap: 6px; margin: .5rem 0; padding: 8px 10px; border-left: 3px solid #d0161b; background: #fff5f5; border-radius: 8px; }
+.btn.vplay { background: #d0161b; border-color: #d0161b; color: #fff; }
+.btn.vplay:hover { background: #b51217; }
+.msg-voice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 2px; }
+.msg-voice small { opacity: .75; }
+.vs-list { max-height: 46vh; overflow-y: auto; margin-top: 8px; }
