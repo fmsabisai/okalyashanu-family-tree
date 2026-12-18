@@ -634,6 +634,7 @@ function openPanel(id) {
   if (canPhoto(id) && thumbOf(id)) h += btn('rmphoto', 'ghost', 'i-trash', 'Remove photo');
   h += btn('center', 'ghost', 'i-target', 'Show in tree');
   h += btn('sharelink', 'ghost', 'i-share', 'Share link');
+  h += btn('print', 'ghost', 'i-print', 'Print this branch (PDF)');
   if (S.user && !S.isAdmin && !S.myPersonId && !S.myClaim && !dead) h += btn('claim', 'accent', 'i-me', 'This is me');
   if (isMember() && !manages(id) && !dead && !myHelpReq) h += btn('help', 'ghost', 'i-help', 'Help this person');
   if (S.user) h += btn('report', 'ghost', 'i-share', 'Share news about this person');
@@ -677,7 +678,7 @@ $('#panel').addEventListener('click', e => {
   if (ph) return pickPhoto(ph.dataset.photo);
   if (go) return reveal(go.dataset.go);
   if (!act) return;
-  ({ add: () => addChild(id), edit: () => editPerson(id), move: () => moveDialog(id, false), movekids: () => moveDialog(id, true), arrange: () => arrangeChildren(id), center: () => { openBranch(id); }, sharelink: () => sharePerson(id),
+  ({ add: () => addChild(id), edit: () => editPerson(id), move: () => moveDialog(id, false), movekids: () => moveDialog(id, true), arrange: () => arrangeChildren(id), center: () => { openBranch(id); }, sharelink: () => sharePerson(id), print: () => printDialog(id),
      claim: () => claimPerson(id), link: () => linkAccount(id), delete: () => deletePerson(id),
      help: () => offerHelp(id), actlog: () => showPersonActivity(id), report: () => shareNews(id), photo: () => pickPhoto(id), rmphoto: () => removePhoto(id), profile: () => editProfile(id), elder: () => recommendElder(id),
      makeelder: () => approveElder(id).catch(e => toast(friendlyError(e), true)),
@@ -2241,6 +2242,102 @@ async function shareGlance() {
   finally { btn.disabled = false; }
 }
 $('#share-glance').addEventListener('click', shareGlance);
+
+/* ================= print: a PDF of the whole tree, or of one person and their children =================
+   The PDF itself is drawn by js/print.js (jsPDF, loaded on first use) in this app's own brand style. */
+const PRINT_THEME = { style: 'millet', ink: '#16181d', accent: '#1d6b45', gold: '#e0a521', grain: '#ffe08a', kicker: '#ffe08a', gradient: ['#4F7FE6', '#7A5BE0', '#C2367F'], muted: '#5b6070', line: '#e3e4e8', soft: '#f1f2f4', genColors: GEN_COLORS, site: 'okalyashanu-family-tree.web.app', slug: 'okalyashanu' };
+const printBrand = () => ({ family: APP.name || APPNAME_DEFAULT, slogan: '', kicker: appTitle(APP.name || APPNAME_DEFAULT), app: APP.name || APPNAME_DEFAULT });
+async function printLogo() {
+  const img = await loadImg(APP.icon || 'icons/icon-512.png'), c = document.createElement('canvas'); c.width = c.height = 320;
+  c.getContext('2d').drawImage(img, 0, 0, 320, 320); return c.toDataURL('image/png');
+}
+function printDialog(preId = '') {
+  if (!S.rootId) { toast('The family tree is still loading. Please try again in a moment.', true); return; }
+  let kind = preId ? 'branch' : 'tree', chosen = P(preId) ? preId : (S.myPersonId && P(S.myPersonId) ? S.myPersonId : '');
+  const size = localStorage.getItem('ft-print-size') === 'a3' ? 'a3' : 'a4';
+  const fams = [...S.kids.values()].filter(a => a.length).length;
+  const html = `<div class="pr-kinds" role="radiogroup" aria-label="What to print">
+      <label class="pr-kind"><input type="radio" name="pkind" value="tree" ${kind === 'tree' ? 'checked' : ''}>
+        <span><strong><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg>The whole family tree</strong>
+        <small>Every family listed: each parent with their children, generation by generation, and an index of all names. ${S.persons.size} people in ${fams} families, on as many pages as needed.</small></span></label>
+      <label class="pr-kind"><input type="radio" name="pkind" value="branch" ${kind === 'branch' ? 'checked' : ''}>
+        <span><strong><svg class="ico" aria-hidden="true"><use href="#i-me"/></svg>One person and their children</strong>
+        <small>Search for a relative, or yourself. They go on top of the page with their children listed underneath.</small></span></label>
+    </div>
+    <div id="pr-branch" ${kind === 'branch' ? '' : 'hidden'}>
+      <div class="field"><label for="pr-q">Search for the relative’s name (or your own)</label>
+        <input id="pr-q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Type a name, e.g. a first name or surname"></div>
+      <div class="pick-results" id="pr-res"></div><div id="pr-sel"></div>
+    </div>
+    <fieldset class="pr-size"><legend>Paper size</legend>
+      <label><input type="radio" name="psize" value="a4" ${size === 'a4' ? 'checked' : ''}><span><strong>A4</strong><small>210 × 297 mm, normal paper</small></span></label>
+      <label><input type="radio" name="psize" value="a3" ${size === 'a3' ? 'checked' : ''}><span><strong>A3</strong><small>297 × 420 mm, larger print</small></span></label>
+    </fieldset>`;
+  const sel = () => {
+    const box = $('#pr-sel'), q = $('#pr-q');
+    if (!chosen) { box.innerHTML = ''; q.hidden = false; return; }
+    const n = childIds(chosen).length;
+    box.innerHTML = `<div class="jpick"><span>${dotHTML(chosen)}</span><span style="flex:1"><strong>${isDead(chosen) ? '† ' : ''}${esc(P(chosen).name)}</strong>${chosen === S.myPersonId ? ' <span class="help">(you)</span>' : ''}<br>
+      <span class="help">Generation ${(S.depth.get(chosen) || 0) + 1} · ${plural(n, 'child')} · ${esc(lineageOf(chosen))}</span></span>
+      <button type="button" class="jx" aria-label="Choose someone else">×</button></div>`;
+    q.hidden = true; $('#pr-res').innerHTML = '';
+    box.querySelector('.jx').onclick = () => { chosen = ''; sel(); q.value = ''; q.focus(); };
+  };
+  formDialog({
+    title: 'Print the family tree (PDF)', ok: 'Create the PDF', html,
+    onOpen: dlg => {
+      const q = $('#pr-q'), res = $('#pr-res');
+      dlg.querySelectorAll('input[name=pkind]').forEach(r => r.onchange = () => { kind = r.value; $('#pr-branch').hidden = kind !== 'branch'; if (kind === 'branch' && !chosen) q.focus(); });
+      q.oninput = () => {
+        const words = q.value.trim().toLowerCase().split(/\s+/).filter(w => w.length > 1); if (!words.length) { res.innerHTML = ''; return; }
+        const hits = [...S.persons.values()].map(p => [p, words.filter(w => p.name.toLowerCase().includes(w)).length]).filter(a => a[1])
+          .sort((a, b) => b[1] - a[1] || a[0].name.localeCompare(b[0].name)).slice(0, 12).map(a => a[0]);
+        res.innerHTML = hits.map(p => `<button type="button" data-pick="${p.id}">${dotHTML(p.id)}<span><strong>${p.deceased ? '† ' : ''}${esc(p.name)}</strong><br>
+          <span class="help">Gen ${(S.depth.get(p.id) || 0) + 1} · ${P(p.parentId) ? 'child of ' + esc(P(p.parentId).name) : 'family root'} · ${plural(childIds(p.id).length, 'child')}</span></span></button>`).join('')
+          || '<p class="empty-note">No one with that name in the tree. Check the spelling, or try only the first name.</p>';
+      };
+      q.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); res.querySelector('[data-pick]')?.click(); } };
+      res.onclick = e => { const b = e.target.closest('[data-pick]'); if (b) { chosen = b.dataset.pick; sel(); } };
+      sel();
+      if (kind === 'branch' && !chosen) setTimeout(() => q.focus(), 80);
+    },
+    onSubmit: async (v, form) => {
+      const sz = form.querySelector('input[name=psize]:checked')?.value === 'a3' ? 'a3' : 'a4';
+      if (kind === 'branch' && !chosen) { toast('Search for the person first and tap their name', true); $('#pr-q').focus(); return false; }
+      localStorage.setItem('ft-print-size', sz);
+      const ok = $('#dialog-ok'), label = ok.textContent; ok.textContent = 'Making the PDF…';
+      try {
+        const [{ buildFamilyPdf }, logo] = await Promise.all([import('./print.js?v=1'), printLogo().catch(() => null)]);
+        const r = await buildFamilyPdf({ kind, size: sz, personId: chosen, logo, theme: PRINT_THEME, brand: printBrand(), fmtDate,
+          data: { persons: S.persons, kids: childIds, depth: S.depth, rootId: S.rootId } });
+        pdfReady(r, kind === 'tree' ? 'The whole family tree' : `${P(chosen).name} and their children`, sz, kind === 'branch' ? chosen : '');
+      } catch (e) { console.error(e); toast(e.message || 'Could not make the PDF', true); ok.textContent = label; }
+      return false;
+    }
+  });
+}
+let pdfUrl = null;
+function pdfReady(r, what, size, pid) {
+  if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+  pdfUrl = URL.createObjectURL(r.blob);
+  const file = new File([r.blob], r.filename, { type: 'application/pdf' }), canShare = !!navigator.canShare?.({ files: [file] });
+  formDialog({
+    title: 'Your PDF is ready', hideOk: true,
+    html: `<div class="pr-done"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><div><strong>${esc(what)}</strong><br>
+        <span class="help">${r.pages} page${r.pages === 1 ? '' : 's'} · ${size.toUpperCase()} · ${Math.max(1, Math.round(r.blob.size / 1024))} KB</span></div></div>
+      <div class="pr-actions"><a class="btn primary" href="${pdfUrl}" download="${esc(r.filename)}"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>Download PDF</a>
+        <a class="btn" href="${pdfUrl}" target="_blank" rel="noopener"><svg class="ico" aria-hidden="true"><use href="#i-print"/></svg>Open to print</a>
+        ${canShare ? '<button type="button" class="btn" id="pdf-share"><svg class="ico" aria-hidden="true"><use href="#i-share"/></svg>Share…</button>' : ''}</div>
+      <p class="help">To print on paper, open the PDF and choose <strong>Print</strong>, with <strong>${size.toUpperCase()}</strong> paper in the printer settings.</p>
+      <button type="button" class="btn ghost small" id="pdf-again">Make another PDF</button>`,
+    onOpen: () => {
+      $('#pdf-share')?.addEventListener('click', () => navigator.share({ files: [file], title: what }).catch(e => e.name !== 'AbortError' && toast('Could not share; use Download instead', true)));
+      $('#pdf-again').addEventListener('click', () => printDialog(pid));
+    }
+  });
+}
+$('#print-tree')?.addEventListener('click', () => printDialog());
+$('#foot-print')?.addEventListener('click', () => printDialog());
 
 /* ================= people & skills directory ================= */
 S.pf = { q: '', skill: '', profession: '', emp: '', age: '', help: '', btype: '', loc: '', flags: new Set() };

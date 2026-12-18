@@ -760,3 +760,19 @@ body.tree-full .searchband, body.tree-full .tree-tools, body.tree-full .zoom-ctr
 .msg-voice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 2px; }
 .msg-voice small { opacity: .75; }
 .vs-list { max-height: 46vh; overflow-y: auto; margin-top: 8px; }
+
+/* ===== print to PDF ===== */
+#print-tree { margin-left: auto; }
+.pr-kinds { display: grid; gap: 8px; margin-bottom: 14px; }
+.pr-kind, .pr-size label { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 2px solid var(--line); border-radius: 12px; cursor: pointer; background: var(--surface); }
+.pr-kind:has(input:checked), .pr-size label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.pr-kind input, .pr-size input { margin-top: 4px; accent-color: var(--accent); width: 18px; height: 18px; flex: none; }
+.pr-kind strong { display: flex; align-items: center; gap: 6px; }
+.pr-kind small, .pr-size small { display: block; color: var(--muted); font-size: .85rem; margin-top: 2px; }
+.pr-size { border: 0; padding: 0; margin: 14px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pr-size legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+#pr-branch .jpick .dot { flex: none; }
+.pr-done { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 12px; background: var(--accent-soft); }
+.pr-done > .ico { width: 30px; height: 30px; color: var(--accent); }
+.pr-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 6px; }
+.pr-actions .btn { text-decoration: none; }
