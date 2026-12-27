@@ -4,6 +4,7 @@ can be downloaded straight from GitHub.  Run:  python guide/build.py
 """
 import base64, html, os, subprocess, shutil, pathlib
 import segno
+import videos
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / 'guide'
@@ -641,6 +642,7 @@ index = f'''<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta nam
 <div class="big"><img class="qr" src="{qr_png_data(APK)}" alt="QR code for the Android app"><div style="flex:1 1 200px;min-width:0"><b style="font-size:1.2rem">Android app</b><br>Download and install on your Android phone or tablet. On iPhone, iPad or Mac, see “Installing the app” below.</div>
 <a class="btn" href="{APK}">Download for Android</a></div>
 <h2>User guides (PDF)</h2>{cards}
+{videos.SECTION}
 <h2>Picture cards for WhatsApp groups</h2><p style="margin:0 0 8px;color:#5b6070">Tap a card, then save or share it. Members can also make a live <b>Family at a glance</b> picture anytime: Overview → <i>Share as picture</i>.</p>
 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px">{''.join(f'<a href="{n}.png" download style="display:block;text-decoration:none;color:inherit"><img src="{n}.png" alt="{t}" style="width:100%;border-radius:12px;border:1px solid #e3e4e8"><span style="font-size:.9rem">{t}</span></a>' for n, t in [('card-1-what-is-okalyashanu','What is Okalyashanu?'),('card-2-family-helping-family','Family helping family'),('card-3-how-to-join','How to join'),('okalyashanu-qr-card','QR code card')])}</div>
 <h2>Share with the family</h2>
@@ -658,4 +660,5 @@ try{{await navigator.clipboard.writeText(t);}}catch{{const r=document.createRang
 b.textContent='Copied ✓';setTimeout(()=>b.textContent='Copy',1800);}});</script></body></html>'''
 (OUT / 'whatsapp.html').write_text(wa, encoding='utf-8')
 shutil.rmtree(TMP, ignore_errors=True)
+videos.build()
 print('pages + messages done')
