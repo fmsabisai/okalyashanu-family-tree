@@ -2112,7 +2112,7 @@ function renderDashboard() {
   $('#kpis').innerHTML = k;
   const gens = Array.from({ length: (st.maxGen ?? 0) + 1 }, (_, g) => [String(g), 0, `Gen ${g + 1}`, '', genColor(g)]);
   for (const [id, g] of S.depth) gens[g] && gens[g][1]++;
-  let c = `<div class="chart"><h3>People per generation</h3><p class="cap">From the family tree</p>${colsHTML(gens)}</div>`;
+  let c = `<div class="chart"><h3>People per generation</h3><p class="cap">Tap a bar to see everyone in that generation</p>${colsHTML(gens, 'gen')}</div>`;
   if (members) {
     c += `<div class="chart"><h3>Age groups</h3><p class="cap">${known.length} of ${live.length} living relatives shared their year of birth</p>${colsHTML(AGE_GROUPS.map(g => [g[0], ag[g[0]], g[1], g[2], g[4]]), 'age')}</div>`;
     c += `<div class="chart"><h3>Work status</h3><p class="cap">Tap a bar to see who</p>${barsHTML(tally(withProf, id => prof(id).employment).map(([kk, n]) => [kk, n, empLabel(kk)]), { filter: 'emp' })}</div>`;
@@ -2144,7 +2144,7 @@ function applyDashFilter(f, v) {
   setView('people');
 }
 $('#view-tree').addEventListener('click', e => {
-  const b = e.target.closest('[data-f]'); if (b) return applyDashFilter(b.dataset.f, b.dataset.v);
+  const b = e.target.closest('[data-f]'); if (b?.dataset.f === 'gen') return openGeneration(b.dataset.v); if (b) return applyDashFilter(b.dataset.f, b.dataset.v);
   const eo = e.target.closest('[data-elder-open]'); if (eo) return reveal(eo.dataset.elderOpen);
   if (e.target.closest('#charts [data-b=signin]')) signIn();
 });
@@ -2251,6 +2251,12 @@ async function printLogo() {
   const img = await loadImg(APP.icon || 'icons/icon-512.png'), c = document.createElement('canvas'); c.width = c.height = 320;
   c.getContext('2d').drawImage(img, 0, 0, 320, 320); return c.toDataURL('image/png');
 }
+async function createPdf({ kind, size, personId = '', gen = 0 }) {
+  const [{ buildFamilyPdf }, logo] = await Promise.all([import('./print.js?v=2'), printLogo().catch(() => null)]);
+  const r = await buildFamilyPdf({ kind, size, personId, gen, logo, theme: PRINT_THEME, brand: printBrand(), fmtDate,
+    data: { persons: S.persons, kids: childIds, depth: S.depth, rootId: S.rootId } });
+  pdfReady(r, kind === 'tree' ? 'The whole family tree' : kind === 'generation' ? `Everyone in generation ${gen + 1}` : `${P(personId).name} and their children`, size, kind === 'branch' ? personId : '');
+}
 function printDialog(preId = '') {
   if (!S.rootId) { toast('The family tree is still loading. Please try again in a moment.', true); return; }
   let kind = preId ? 'branch' : 'tree', chosen = P(preId) ? preId : (S.myPersonId && P(S.myPersonId) ? S.myPersonId : '');
@@ -2263,7 +2269,11 @@ function printDialog(preId = '') {
       <label class="pr-kind"><input type="radio" name="pkind" value="branch" ${kind === 'branch' ? 'checked' : ''}>
         <span><strong><svg class="ico" aria-hidden="true"><use href="#i-me"/></svg>One person and their children</strong>
         <small>Search for a relative, or yourself. They go on top of the page with their children listed underneath.</small></span></label>
+      <label class="pr-kind"><input type="radio" name="pkind" value="generation">
+        <span><strong><svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg>Everyone in one generation</strong>
+        <small>All the people of the same generation in one place, under their parents, on A4 paper.</small></span></label>
     </div>
+    <div id="pr-gen" class="field" hidden><label for="pr-gen-sel">Which generation?</label><select id="pr-gen-sel">${genOptions(S.depth.get(S.selected) ?? S.depth.get(S.myPersonId) ?? 0)}</select></div>
     <div id="pr-branch" ${kind === 'branch' ? '' : 'hidden'}>
       <div class="field"><label for="pr-q">Search for the relative’s name (or your own)</label>
         <input id="pr-q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Type a name, e.g. a first name or surname"></div>
@@ -2287,7 +2297,7 @@ function printDialog(preId = '') {
     title: 'Print the family tree (PDF)', ok: 'Create the PDF', html,
     onOpen: dlg => {
       const q = $('#pr-q'), res = $('#pr-res');
-      dlg.querySelectorAll('input[name=pkind]').forEach(r => r.onchange = () => { kind = r.value; $('#pr-branch').hidden = kind !== 'branch'; if (kind === 'branch' && !chosen) q.focus(); });
+      dlg.querySelectorAll('input[name=pkind]').forEach(r => r.onchange = () => { kind = r.value; $('#pr-branch').hidden = kind !== 'branch'; $('#pr-gen').hidden = kind !== 'generation'; dlg.querySelector('.pr-size').hidden = kind === 'generation'; if (kind === 'branch' && !chosen) q.focus(); });
       q.oninput = () => {
         const words = q.value.trim().toLowerCase().split(/\s+/).filter(w => w.length > 1); if (!words.length) { res.innerHTML = ''; return; }
         const hits = [...S.persons.values()].map(p => [p, words.filter(w => p.name.toLowerCase().includes(w)).length]).filter(a => a[1])
@@ -2307,10 +2317,7 @@ function printDialog(preId = '') {
       localStorage.setItem('ft-print-size', sz);
       const ok = $('#dialog-ok'), label = ok.textContent; ok.textContent = 'Making the PDF…';
       try {
-        const [{ buildFamilyPdf }, logo] = await Promise.all([import('./print.js?v=1'), printLogo().catch(() => null)]);
-        const r = await buildFamilyPdf({ kind, size: sz, personId: chosen, logo, theme: PRINT_THEME, brand: printBrand(), fmtDate,
-          data: { persons: S.persons, kids: childIds, depth: S.depth, rootId: S.rootId } });
-        pdfReady(r, kind === 'tree' ? 'The whole family tree' : `${P(chosen).name} and their children`, sz, kind === 'branch' ? chosen : '');
+        await createPdf({ kind, size: kind === 'generation' ? 'a4' : sz, personId: chosen, gen: +form.querySelector('#pr-gen-sel').value });
       } catch (e) { console.error(e); toast(e.message || 'Could not make the PDF', true); ok.textContent = label; }
       return false;
     }
@@ -2338,6 +2345,43 @@ function pdfReady(r, what, size, pid) {
 }
 $('#print-tree')?.addEventListener('click', () => printDialog());
 $('#foot-print')?.addEventListener('click', () => printDialog());
+
+/* ================= everyone in one generation: a list, and an A4 PDF ================= */
+// in tree order, so brothers and sisters stay together
+function generationIds(g) { let ids = S.rootId ? [S.rootId] : []; for (let i = 0; i < g; i++) ids = ids.flatMap(childIds); return ids; }
+function descentText(id) { const out = []; for (let p = P(P(id)?.parentId), n = 0; p && n < 40; p = P(p.parentId), n++) out.push('child of ' + p.name); return out.join(', '); }
+const genOptions = g => Array.from({ length: (S.stats?.maxGen ?? 0) + 1 }, (_, i) => `<option value="${i}" ${i === g ? 'selected' : ''}>Generation ${i + 1} (${generationIds(i).length})</option>`).join('');
+function openGeneration(g) {
+  if (!S.rootId) { toast('The family tree is still loading. Please try again in a moment.', true); return; }
+  g = Math.max(0, Math.min(S.stats?.maxGen ?? 0, +g || 0));
+  formDialog({
+    title: 'People of one generation', ok: 'Print as PDF (A4)',
+    html: `<div class="gen-tools"><div class="field"><label for="gen-sel">Generation</label><select id="gen-sel">${genOptions(g)}</select></div>
+        <div class="field"><label for="gen-q">Find a name in this list</label><input id="gen-q" type="search" autocomplete="off" placeholder="Type a name"></div></div>
+      <p class="help" id="gen-sum" aria-live="polite"></p><div class="gen-list" id="gen-list"></div>`,
+    onOpen: () => {
+      const draw = () => {
+        const ids = generationIds(g), words = $('#gen-q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const show = ids.filter(id => words.every(w => P(id).name.toLowerCase().includes(w))), groups = new Map();
+        show.forEach(id => { const k = P(id).parentId || ''; groups.has(k) ? groups.get(k).push(id) : groups.set(k, [id]); });
+        $('#gen-sum').textContent = (words.length ? `${show.length} of ${ids.length}` : ids.length) + (ids.length === 1 ? ' person' : ' people') + (g ? `, children of ${new Set(ids.map(id => P(id).parentId)).size} ${new Set(ids.map(id => P(id).parentId)).size === 1 ? 'parent' : 'parents'}` : ', the first known ancestor') + '. Tap a name to open it in the tree.';
+        $('#gen-list').innerHTML = [...groups].map(([pid, kids]) => `<section style="--c:${genColor(g)}">${P(pid) ? `<h3>Children of ${isDead(pid) ? '† ' : ''}${esc(P(pid).name)}</h3>${descentText(pid) ? `<p class="help">${esc(P(pid).name)} is a ${esc(descentText(pid))}</p>` : ''}` : ''}
+          <div class="gen-people">${kids.map(id => { const p = P(id), n = childIds(id).length; return `<button type="button" data-gen-open="${id}">${dotHTML(id)}<span><strong>${isDead(id) ? '† ' : ''}${esc(p.name)}</strong>${id === S.myPersonId ? ' <span class="help">(you)</span>' : ''}<br><span class="help">${n ? plural(n, 'child') : 'No children recorded'}${p.married ? ` · married${p.spouse ? ' to ' + esc(p.spouse) : ''}` : ''}</span></span></button>`; }).join('')}</div></section>`).join('')
+          || '<p class="empty-note">No one with that name in this generation.</p>';
+      };
+      $('#gen-sel').onchange = e => { g = +e.target.value; $('#gen-q').value = ''; draw(); $('#gen-list').scrollTop = 0; };
+      $('#gen-q').oninput = draw; $('#gen-q').onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); };
+      $('#gen-list').onclick = e => { const b = e.target.closest('[data-gen-open]'); if (b) { $('#dialog').close(); setView('tree'); reveal(b.dataset.genOpen); } };
+      draw();
+    },
+    onSubmit: async () => {
+      const ok = $('#dialog-ok'), label = ok.textContent; ok.textContent = 'Making the PDF…';
+      try { await createPdf({ kind: 'generation', size: 'a4', gen: g }); } catch (e) { console.error(e); toast(e.message || 'Could not make the PDF', true); ok.textContent = label; }
+      return false;
+    }
+  });
+}
+$('#foot-gen')?.addEventListener('click', () => openGeneration(S.depth.get(S.selected) ?? S.depth.get(S.myPersonId) ?? 0));
 
 /* ================= people & skills directory ================= */
 S.pf = { q: '', skill: '', profession: '', emp: '', age: '', help: '', btype: '', loc: '', flags: new Set() };

@@ -409,16 +409,62 @@ function renderBranch(jsPDF, o) {
   return { doc };
 }
 
+/* ---------- everyone in one generation ---------- */
+function renderGeneration(jsPDF, o) {
+  const ctx = makeCtx(jsPDF, o), { doc, W, k, M, d, th } = ctx, g = o.gen, col = ctx.gen(g), w = W - 2 * M;
+  let ids = d.rootId ? [d.rootId] : []; for (let i = 0; i < g; i++) ids = ids.flatMap(id => d.kids(id));
+  const groups = new Map(); for (const id of ids) { const pid = d.persons.get(id).parentId || ''; groups.has(pid) ? groups.get(pid).push(id) : groups.set(pid, [id]); }
+  const memory = ids.filter(id => d.persons.get(id).deceased).length, withParent = [...groups.keys()].filter(x => d.persons.has(x)).length;
+  ctx.title = `Everyone in generation ${g + 1}`;
+  cover(ctx, `Generation ${g + 1}`, `${o.when} - ${plural(ids.length, 'person')}${withParent ? ' - ' + plural(withParent, 'family') : ''}${memory ? ` - ${memory} in loving memory` : ''}`);
+  heading(ctx, `Everyone in generation ${g + 1} (${ids.length})`, withParent ? 'Brothers and sisters are together under their parent. The line under each parent shows how they descend from the first known ancestor. A small cross marks a relative who has passed away.' : 'The first known ancestor of the family.');
+  const cols = o.size === 'a3' ? 3 : 2, colW = (w - 8 * k) / cols, headH = 12.5 * k, rowH = 9.6 * k, pad = 2.6 * k; let n = 0;
+  for (const [pid, kids] of groups) {
+    const par = d.persons.get(pid), rows = Math.ceil(kids.length / cols), line = []; let q = par && d.persons.get(par.parentId);
+    for (let i = 0; q && i < 60; q = d.persons.get(q.parentId), i++) line.push(`child of ${T(q.name)}`);
+    const hd = par ? headH : 0;
+    for (let r0 = 0; r0 < rows;) {
+      const room = Math.floor((ctx.bottom - ctx.y - hd - 2 * pad) / rowH);
+      if (room < Math.min(rows - r0, 2) && ctx.y > ctx.top + .1) { newPage(ctx); continue; }
+      const fit = Math.max(1, Math.min(room, rows - r0)), h = hd + 2 * pad + fit * rowH, y = ctx.y;
+      doc.setFillColor(tint(col, .94)); doc.setDrawColor(tint(col, .65)); doc.setLineWidth(.25); doc.roundedRect(M, y, w, h, 2.4 * k, 2.4 * k, 'FD');
+      if (par) {
+        doc.setFillColor(col); doc.roundedRect(M, y, w, hd, 2.4 * k, 2.4 * k, 'F'); doc.rect(M, y + hd - 3 * k, w, 3 * k, 'F');
+        ornament(ctx, M + w - 60 * k, y, 60 * k, hd, col);
+        ctx.font(8, 'bold'); const right = r0 ? '(continued)' : plural(kids.length, 'child'), rw = ctx.tw(right);
+        ctx.font(11, 'bold', '#ffffff'); doc.text(ctx.fit(`Children of ${T(par.name)}${par.deceased ? ' (in loving memory)' : ''}`, w - rw - 14 * k), M + 4 * k, y + 5.6 * k);
+        ctx.font(8, 'bold', '#ffffff'); doc.text(right, M + w - 4 * k, y + 5.5 * k, { align: 'right' });
+        ctx.font(7.5, 'normal', tint(col, .85)); doc.text(ctx.fit(line.length ? `${T(par.name)} is a ${line.join(', ')}` : `${T(par.name)} is the first known ancestor`, w - 8 * k), M + 4 * k, y + 10 * k);
+      }
+      for (let r = 0; r < fit; r++) for (let c = 0; c < cols; c++) {
+        const i = (r0 + r) * cols + c; if (i >= kids.length) break;
+        const p = d.persons.get(kids[i]), x = M + 4 * k + c * colW, b = y + hd + pad + r * rowH + 4 * k, nk = d.kids(kids[i]).length;
+        ctx.font(8, 'bold', col); doc.text(`${n + i + 1}.`, x, b);
+        let tx = x + 8 * k; const end = x + colW - 3 * k;
+        if (p.deceased) { cross(doc, tx, b, 3 * k, th.muted); tx += 3.6 * k; }
+        let fs = 10; ctx.font(fs, 'bold', p.deceased ? th.muted : th.ink); while (fs > 6.5 && ctx.tw(T(p.name)) > end - tx) ctx.font(fs -= .5, 'bold'); doc.text(ctx.fit(p.name, end - tx), tx, b);
+        const sub = [nk ? plural(nk, 'child') : 'No children recorded']; if (p.married) sub.push(p.spouse ? `married to ${T(p.spouse)}` : 'married');
+        ctx.font(7.5, 'normal', th.muted); doc.text(ctx.fit(sub.join(' - '), end - x - 8 * k), x + 8 * k, b + 3.7 * k);
+      }
+      ctx.y += h + 4 * k; r0 += fit;
+    }
+    n += kids.length;
+  }
+  footers(ctx);
+  return { doc };
+}
+
 /* ---------- entry point ---------- */
-// o = { kind: 'tree'|'branch', size: 'a4'|'a3', personId, data: { persons, kids(id), depth, rootId }, theme, brand: { family, slogan, kicker, app }, logo, fmtDate }
+// o = { kind: 'tree'|'branch'|'generation', size: 'a4'|'a3', personId, gen (from 0), data: { persons, kids(id), depth, rootId }, theme, brand: { family, slogan, kicker, app }, logo, fmtDate }
 export async function buildFamilyPdf(o) {
   const jsPDF = await loadJsPdf();
   o.when = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   o.fmtDate = o.fmtDate || (s => s);
   let doc;
   if (o.kind === 'branch') doc = renderBranch(jsPDF, o).doc;
+  else if (o.kind === 'generation') doc = renderGeneration(jsPDF, o).doc;
   else { const first = renderTree(jsPDF, o, null); doc = renderTree(jsPDF, o, first.rec).doc; }   // 2nd pass knows every card's page
   const date = new Date().toISOString().slice(0, 10), size = o.size.toUpperCase();
-  const name = o.kind === 'branch' ? `${o.theme.slug}-branch-${slugify(o.data.persons.get(o.personId).name)}-${size}-${date}.pdf` : `${o.theme.slug}-family-tree-${size}-${date}.pdf`;
+  const name = o.kind === 'branch' ? `${o.theme.slug}-branch-${slugify(o.data.persons.get(o.personId).name)}-${size}-${date}.pdf` : o.kind === 'generation' ? `${o.theme.slug}-generation-${o.gen + 1}-${size}-${date}.pdf` : `${o.theme.slug}-family-tree-${size}-${date}.pdf`;
   return { blob: doc.output('blob'), filename: name, pages: doc.getNumberOfPages() };
 }

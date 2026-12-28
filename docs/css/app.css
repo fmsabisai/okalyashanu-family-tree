@@ -776,3 +776,14 @@ body.tree-full .searchband, body.tree-full .tree-tools, body.tree-full .zoom-ctr
 .pr-done > .ico { width: 30px; height: 30px; color: var(--accent); }
 .pr-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 6px; }
 .pr-actions .btn { text-decoration: none; }
+
+/* everyone in one generation */
+.gen-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 480px) { .gen-tools { grid-template-columns: 1fr; gap: 0; } }
+.gen-list { max-height: 52vh; overflow-y: auto; display: grid; gap: 14px; padding: 2px; }
+.gen-list section { border-left: 4px solid var(--c, var(--accent)); padding-left: 12px; }
+.gen-list h3 { font-size: 1rem; margin: 0; } .gen-list h3 + .help { margin: 2px 0 0; }
+.gen-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; margin-top: 8px; }
+.gen-people button { display: flex; gap: 10px; align-items: center; text-align: left; padding: 7px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); }
+.gen-people button:hover, .gen-people button:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
+.gen-people .dot { flex: none; }
