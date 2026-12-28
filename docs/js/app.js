@@ -71,8 +71,10 @@ const canSeePhotos = () => S.isAdmin || isMember();
 /* ================= toast ================= */
 let toastT;
 function toast(msg, err = false) {
-  const t = $('#toast'); t.textContent = msg; t.className = 'toast show' + (err ? ' err' : '');
-  clearTimeout(toastT); toastT = setTimeout(() => t.className = 'toast', 4200);
+  const t = $('#toast'); t.textContent = msg; t.className = 'toast'; try { if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); } catch { /* older browser: plain fixed box */ }
+  void t.offsetWidth; t.className = 'toast show' + (err ? ' err' : '');
+  if ($('#panel').open) $('#panel-live').textContent = msg;
+  clearTimeout(toastT); toastT = setTimeout(() => { t.className = 'toast'; toastT = setTimeout(() => { try { t.hidePopover(); } catch { /* not shown */ } }, 300); }, 4200);
 }
 function friendlyError(e) {
   if (e?.code === 'permission-denied') return 'You do not have permission to do that.';
@@ -309,13 +311,7 @@ function burst(id) {
       .attr('cx', cx + Math.cos(a) * d).attr('cy', cy + Math.sin(a) * d + 20 * s).attr('rx', 0).attr('ry', 0).remove();
   }
 }
-function visibleBox() {
-  const box = svg.node().getBoundingClientRect(), pn = $('#panel');
-  let right = box.right;
-  if (!pn.hidden && innerWidth > 760) right = Math.min(right, pn.getBoundingClientRect().left - 8);
-  const bottom = (!pn.hidden && innerWidth <= 760) ? Math.min(box.bottom, pn.getBoundingClientRect().top) : box.bottom;
-  return { box, w: Math.max(120, right - box.left), h: Math.max(160, bottom - box.top) };
-}
+function visibleBox() { const box = svg.node().getBoundingClientRect(); return { box, w: Math.max(120, box.width), h: Math.max(160, box.height) }; }
 function focusOn(id, { k, dur = 750, fy = .55 } = {}) {
   const p = S.pos.get(id); if (!p) return;
   const { box, w, h } = visibleBox(); if (!box.width) return;
@@ -390,7 +386,7 @@ document.addEventListener('keydown', e => {
 });
 $('#tree-full').onclick = () => setTreeFull(!isTreeFull());
 ['fullscreenchange', 'webkitfullscreenchange'].forEach(ev => document.addEventListener(ev, () => { if (!(document.fullscreenElement || document.webkitFullscreenElement) && isTreeFull()) setTreeFull(false); }));
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && isTreeFull() && $('#panel').hidden && !document.querySelector('dialog[open]')) setTreeFull(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && isTreeFull() && !document.querySelector('dialog[open]')) setTreeFull(false); });
 
 function onNodeActivate(id, ev) {
   const wasSelected = S.selected === id;
@@ -580,21 +576,21 @@ const CANDLE = `<svg class="candle" viewBox="0 0 44 92" aria-hidden="true"><path
 function btn(act, cls, ico, label) { return BTN(act, cls, ico, label); }
 const BTN = (act, cls, ico, label) => `<button class="btn ${cls}" data-act="${act}"><svg class="ico" aria-hidden="true"><use href="#${ico}"/></svg>${label}</button>`;
 
-function openPanel(id) {
+let panelTrail = [], panelTimer;                 // people looked at before this one, for the Back button
+const panelOpen = () => $('#panel').open && !$('#panel').classList.contains('closing');
+function openPanel(id, back = false) {
   const p = P(id); if (!p) return;
   const gen = S.depth.get(id) || 0, c = genColor(gen), dead = !!p.deceased;
   const kids = childIds(id), desc = descendantsCount(id), anc = ancestors(id);
-  const panel = $('#panel'); panel.style.setProperty('--c', c); panel.dataset.id = id;
+  const panel = $('#panel'), was = panelOpen() ? panel.dataset.id : null, same = was === id;
+  if (!was) panelTrail = []; else if (!same && !back) panelTrail.push(was);
+  panel.style.setProperty('--c', c); panel.dataset.id = id;
   const me = S.myPersonId === id, helping = S.helps.includes(id);
   const myHelpReq = S.myHelpReqs.find(r => r.personId === id);
   const thumb = canSeePhotos() ? thumbOf(id) : null;
   const full = canSeePhotos() ? S.fullPhotos.get(id) : null;
 
-  let h = `<div class="p-hero${dead ? ' memorial' : ''}">
-      <div class="p-avatar" id="p-avatar" aria-hidden="true">${(full || thumb) ? `<img src="${full || thumb}" alt="">` : esc(initials(p.name))}</div>
-      <h2 id="panel-name">${dead ? '† ' : ''}${esc(p.name)}</h2>
-      <p class="p-meta">Generation ${gen + 1} · ${plural(kids.length, 'child')} · ${desc} descendant${desc === 1 ? '' : 's'}</p>
-      <div class="p-tags">
+  const tags = `<div class="p-tags">
         ${dead ? '<span class="p-tag mem">† In loving memory</span>' : ''}
         ${p.married ? `<span class="p-tag">💍 ${esc(maritalText(p))}</span>` : ''}
         ${me ? '<span class="p-tag gold">This is you</span>' : ''}
@@ -602,7 +598,8 @@ function openPanel(id) {
         ${helping ? '<span class="p-tag gold">You are helping</span>' : ''}
         ${id === S.rootId ? '<span class="p-tag">Family root</span>' : ''}
         ${isElderPerson(id) ? '<span class="p-tag gold">Onkungulu Yezimo</span>' : ''}
-      </div></div>`;
+      </div>`;
+  let h = '';
   if (dead) {
     h += `<section class="p-section"><h3>In loving memory</h3><div class="memorial-box">${CANDLE}<dl>
       <div><dt>Passed away</dt><dd>${p.deathDate ? esc(fmtDate(p.deathDate)) : 'Date not recorded'}</dd></div>
@@ -627,67 +624,92 @@ function openPanel(id) {
   h += '</section>';
 
   if (!dead) h += profileSectionHTML(id);
-  h += '<section class="p-section"><h3>Actions</h3><div class="actions">';
-  if (canAddChild(id)) h += btn('add', 'primary', 'i-add', 'Add child');
-  if (canEdit(id)) h += btn('edit', 'ghost', 'i-edit', isEditor() ? 'Edit details' : 'Edit name');
-  if (canPhoto(id)) h += btn('photo', 'ghost', 'i-camera', thumbOf(id) ? 'Change photo' : 'Add photo');
-  if (canPhoto(id) && thumbOf(id)) h += btn('rmphoto', 'ghost', 'i-trash', 'Remove photo');
-  h += btn('center', 'ghost', 'i-target', 'Show in tree');
-  h += btn('sharelink', 'ghost', 'i-share', 'Share link');
-  h += btn('print', 'ghost', 'i-print', 'Print this branch (PDF)');
-  if (S.user && !S.isAdmin && !S.myPersonId && !S.myClaim && !dead) h += btn('claim', 'accent', 'i-me', 'This is me');
-  if (isMember() && !manages(id) && !dead && !myHelpReq) h += btn('help', 'ghost', 'i-help', 'Help this person');
-  if (S.user) h += btn('report', 'ghost', 'i-share', 'Share news about this person');
-  if (isMember() && !dead && !isElderPerson(id) && !myNomination(id) && id !== S.myPersonId) h += btn('elder', 'ghost', 'i-people', 'Recommend as Onkungulu Yezimo');
-  if (isEditor() && id !== S.rootId) h += btn('move', 'ghost', 'i-up', 'Move to another parent');
-  if (canAddChild(id) && kids.length > 1) h += btn('arrange', 'ghost', 'i-list', 'Arrange children by birth order');
-  if (isEditor() && kids.length > 1) h += btn('movekids', 'ghost', 'i-up', 'Move some children');
-  if (can('requests') || can('members')) h += btn('link', 'ghost', 'i-link', 'Link Google account');
-  if (can('activity')) h += btn('actlog', 'ghost', 'i-list', 'Activity log');
-  if (can('roles') && !dead && !isElderPerson(id)) h += btn('makeelder', 'ghost', 'i-people', 'Make Onkungulu Yezimo');
-  if (can('roles') && isElderPerson(id)) h += btn('unelder', 'ghost', 'i-people', 'Remove Onkungulu Yezimo role');
-  if (S.isAdmin) {
-    if (id !== S.rootId) h += btn('delete', 'danger', 'i-trash', 'Delete');
-  }
-  h += '</div>';
-  if (!S.user) h += `<p class="perm-note">Sign in (with or without a Google account) and find your own name to add and edit your children.</p>`;
-  else if (myNomination(id) && !isElderPerson(id)) h += `<p class="perm-note">You recommended <strong>${esc(p.name)}</strong> as Onkungulu Yezimo. The admin will decide.</p>`;
-  else if (myHelpReq) h += `<p class="perm-note">Your offer to help <strong>${esc(p.name)}</strong> is waiting for the admin's approval.</p>`;
+  const groups = { family: ['i-tree', 'Family members', []], details: ['i-edit', 'Details and photo', []], support: ['i-help', 'Support and news', []], admin: ['i-shield', 'Admin tools', []], danger: ['i-trash', 'Remove from the tree', []] };
+  const act = (g, ...a) => groups[g][2].push(a);
+  let main = null;                              // the one thing this visitor most likely came to do
+  if (canAddChild(id)) main = ['add', 'i-add', 'Add child'];
+  if (canAddChild(id) && kids.length > 1) act('family', 'arrange', 'i-list', 'Arrange children by birth order');
+  if (isEditor() && kids.length > 1) act('family', 'movekids', 'i-branch', 'Move some children');
+  if (isEditor() && id !== S.rootId) act('family', 'move', 'i-up', 'Move to another parent');
+  if (canEdit(id)) act('details', 'edit', 'i-edit', isEditor() ? 'Edit details' : 'Edit name');
+  if (canPhoto(id)) act('details', 'photo', 'i-camera', thumbOf(id) ? 'Change photo' : 'Add photo');
+  if (canPhoto(id) && thumbOf(id)) act('details', 'rmphoto', 'i-trash', 'Remove photo');
+  if (S.user && !S.isAdmin && !S.myPersonId && !S.myClaim && !dead) { if (main) act('support', 'claim', 'i-me', 'This is me'); else main = ['claim', 'i-me', 'This is me']; }
+  if (isMember() && !manages(id) && !dead && !myHelpReq) { if (main) act('support', 'help', 'i-help', 'Help this person'); else main = ['help', 'i-help', 'Help this person']; }
+  if (S.user) act('support', 'report', 'i-news', 'Share news about this person');
+  if (isMember() && !dead && !isElderPerson(id) && !myNomination(id) && id !== S.myPersonId) act('support', 'elder', 'i-people', `Recommend as Onkungulu Yezimo`);
+  if (can('requests') || can('members')) act('admin', 'link', 'i-link', 'Link Google account');
+  if (can('activity')) act('admin', 'actlog', 'i-clock', 'Activity log');
+  if (can('roles') && !dead && !isElderPerson(id)) act('admin', 'makeelder', 'i-people', `Make Onkungulu Yezimo`);
+  if (can('roles') && isElderPerson(id)) act('admin', 'unelder', 'i-people', `Remove Onkungulu Yezimo role`);
+  if (S.isAdmin && id !== S.rootId) act('danger', 'delete', 'i-trash', 'Delete');
+  if (!S.user) main = ['signin', 'i-me', 'Sign in to take part'];
+  let note = '';
+  if (!S.user) note = `Sign in (with or without a Google account) and find your own name to add and edit your children.`;
+  else if (myNomination(id) && !isElderPerson(id)) note = `You recommended <strong>${esc(p.name)}</strong> as Onkungulu Yezimo. The admin will decide.`;
+  else if (myHelpReq) note = `Your offer to help <strong>${esc(p.name)}</strong> is waiting for the admin's approval.`;
   else if (!S.isAdmin && !canAddChild(id) && !canEdit(id)) {
-    h += `<p class="perm-note">${S.myPersonId ? 'You can add and edit your own children. Use “Help this person” to assist someone who is not comfortable with computers.' :
+    note = `${S.myPersonId ? 'You can add and edit your own children. Use “Help this person” to assist someone who is not comfortable with computers.' :
       S.myClaim ? `Your request to be verified as <strong>${esc(S.myClaim.personName)}</strong> is waiting for the admin.` :
-      'Find yourself in the tree and press “This is me”. Once the admin verifies you, you can add and edit your children.'}</p>`;
+      'Find yourself in the tree and press “This is me” on your card. Once the admin verifies you, you can add and edit your children.'}`;
   }
-  h += '</section>';
+  const UI = i => `<svg class="ico" aria-hidden="true"><use href="#${i}"/></svg>`;
+  const round = (a, ico, label, i) => `<button class="mround" data-act="${a}" style="--i:${i}"><span class="mact-ic">${UI(ico)}</span>${label}</button>`;
+  const shown = Object.entries(groups).filter(([, g]) => g[2].length), hasActs = shown.length > 0;
+  const actsHTML = shown.map(([k, [ico, title, list]], i) => `<section class="mg g-${k}" style="--i:${i}" aria-labelledby="mg-${k}"><h3 id="mg-${k}">${UI(ico)}${title}</h3><div class="mg-list">${list.map(([a, ic, label]) =>
+    `<button class="mact" data-act="${a}"><i class="mact-fx" aria-hidden="true"></i><span class="mact-ic">${UI(ic)}</span><span class="mact-tx">${label}</span><svg class="mact-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`).join('')}</div></section>`).join('');
+  const callout = note ? `<div class="p-callout">${UI('i-info')}<p>${note}</p></div>` : '';      // members: beside the actions it explains
+  const prev = P(panelTrail[panelTrail.length - 1]);
+  const html = `${prev ? `<button class="m-x p-back" data-back aria-label="Back to ${esc(prev.name)}" title="Back to ${esc(prev.name)}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` : ''}
+    <header class="ph${dead ? ' memorial' : ''}"><div class="ph-art" aria-hidden="true"></div>
+      <div class="ph-av" id="p-avatar" aria-hidden="true">${(full || thumb) ? `<img src="${full || thumb}" alt="">` : esc(initials(p.name))}</div>
+      <div class="ph-txt"><h2 id="panel-name" tabindex="-1">${dead ? '† ' : ''}${esc(p.name)}</h2>
+        <p class="ph-meta">Generation ${gen + 1} · ${plural(kids.length, 'child')} · ${desc} descendant${desc === 1 ? '' : 's'}</p>${tags}</div>
+      <div class="ph-dock">${main ? `<button class="mfab" data-act="${main[0]}">${UI(main[1])}${main[2]}</button>` : ''}${round('center', 'i-target', 'Show in tree', 1)}${round('sharelink', 'i-send', 'Share link', 2)}${round('print', 'i-print', 'Print branch', 3)}</div>
+    </header>
+    ${S.myPersonId ? '' : callout}
+    ${hasActs ? `<div class="ptabs" role="group" aria-label="Show"><button data-ptab="info" aria-pressed="false">Family</button><button data-ptab="acts" aria-pressed="false">Actions</button></div>` : ''}
+    <div class="pc${hasActs ? '' : ' solo'}"><div class="pc-info">${h}</div>${hasActs ? `<div class="pc-acts">${actsHTML}${S.myPersonId ? callout : ''}</div>` : ''}</div>`;
 
-  $('#panel-body').innerHTML = h; panel.scrollTop = 0;
-  const wasHidden = panel.hidden; panel.hidden = false;
-  requestAnimationFrame(() => panel.classList.add('show'));
+  const body = $('#panel-body'), top = same ? body.scrollTop : 0;
+  const el = document.activeElement, key = same && panel.contains(el) ? ['act', 'go', 'edit', 'photo', 'ptab'].map(k => el.dataset[k] && `[data-${k}="${el.dataset[k]}"]`).find(Boolean) : null;
+  body.innerHTML = html; body.scrollTop = top;
+  panel.classList.toggle('has-back', !!prev);
+  if (!same) { panel.classList.remove('enter'); void panel.offsetWidth; panel.classList.add('enter'); clearTimeout(openPanel.t); openPanel.t = setTimeout(() => panel.classList.remove('enter'), 1100); }
+  panelTab(same ? panel.dataset.tab : 'info');
+  clearTimeout(panelTimer); panel.classList.remove('closing'); hideTip();
+  if (!panel.open) panel.showModal();
+  if (!same) $('#panel-name').focus({ preventScroll: true }); else if (key) body.querySelector(key)?.focus({ preventScroll: true });
   if (thumb && !full) loadFullPhoto(id);
 }
-function closePanel() {
-  const panel = $('#panel'); panel.classList.remove('show');
-  setTimeout(() => { panel.hidden = true; }, 380);
+function panelTab(t) {
+  const panel = $('#panel'); panel.dataset.tab = t;
+  panel.querySelectorAll('[data-ptab]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ptab === t)));
 }
+function closePanel() {
+  const panel = $('#panel'); if (!panelOpen()) return;
+  panel.classList.add('closing'); clearTimeout(panelTimer);
+  panelTimer = setTimeout(() => panel.close(), reduceMotion ? 0 : 200);
+}
+$('#panel').addEventListener('close', () => { $('#panel').classList.remove('closing', 'enter'); $('#panel-live').textContent = ''; });
+$('#panel').addEventListener('cancel', e => { if (e.target === e.currentTarget) { e.preventDefault(); closePanel(); } });   // Escape, or Back on Android
 $('#panel-close').onclick = closePanel;
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#panel').hidden && !$('#dialog').open) closePanel(); });
 $('#panel').addEventListener('click', e => {
   const go = e.target.closest('[data-go]'), ed = e.target.closest('[data-edit]'), ph = e.target.closest('[data-photo]'), act = e.target.closest('[data-act]');
   const id = $('#panel').dataset.id;
   if (ed) return editPerson(ed.dataset.edit);
   if (ph) return pickPhoto(ph.dataset.photo);
-  if (go) return reveal(go.dataset.go);
+  if (e.target.closest('[data-back]')) { const b = panelTrail.pop(); if (!P(b)) return; if (S.view === 'tree') openBranch(b); return openPanel(b, true); }
+  const tab = e.target.closest('[data-ptab]');
+  if (tab) { panelTab(tab.dataset.ptab); const tb = tab.parentElement, bd = $('#panel-body'); bd.scrollTop = Math.min(bd.scrollTop, tb.previousElementSibling.offsetTop + tb.previousElementSibling.offsetHeight); return; }
+  if (go) return S.view === 'tree' ? reveal(go.dataset.go) : openPanel(go.dataset.go);
   if (!act) return;
-  ({ add: () => addChild(id), edit: () => editPerson(id), move: () => moveDialog(id, false), movekids: () => moveDialog(id, true), arrange: () => arrangeChildren(id), center: () => { openBranch(id); }, sharelink: () => sharePerson(id), print: () => printDialog(id),
+  ({ add: () => addChild(id), edit: () => editPerson(id), move: () => moveDialog(id, false), movekids: () => moveDialog(id, true), arrange: () => arrangeChildren(id), center: () => { closePanel(); setTimeout(() => openBranch(id), 220); }, signin: () => { closePanel(); setTimeout(signIn, 220); }, sharelink: () => sharePerson(id), print: () => printDialog(id),
      claim: () => claimPerson(id), link: () => linkAccount(id), delete: () => deletePerson(id),
      help: () => offerHelp(id), actlog: () => showPersonActivity(id), report: () => shareNews(id), photo: () => pickPhoto(id), rmphoto: () => removePhoto(id), profile: () => editProfile(id), elder: () => recommendElder(id),
      makeelder: () => approveElder(id).catch(e => toast(friendlyError(e), true)),
      unelder: () => { const em = [...S.elders.entries()].find(([, e]) => e.personId === id)?.[0]; if (em) deleteDoc(doc(db, 'elders', em)).then(() => { toast('Role removed'); logAct('elder.remove', id); }, e => toast(friendlyError(e), true)); } })[act.dataset.act]?.();
 });
-(() => { let y0 = null; const p = $('#panel');
-  p.addEventListener('touchstart', e => { y0 = p.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
-  p.addEventListener('touchend', e => { if (y0 !== null && e.changedTouches[0].clientY - y0 > 90 && innerWidth <= 760) closePanel(); y0 = null; });
-})();
 
 /* ================= dialog / forms ================= */
 function field(f) {
@@ -2413,13 +2435,13 @@ function renderPeople() {
   const allSkills = [...new Set([...SKILLS, ...ids.flatMap(id => prof(id).skills || [])])].sort();
   const locs = tally(ids, id => clean(prof(id).location).split(',')[0]).map(r => r[0]);
   const res = peopleMatches();
-  const keepFocus = document.activeElement?.id === 'pf-q';
+  const keepFocus = document.activeElement?.id === 'pf-q', nf = ['skill', 'profession', 'emp', 'age', 'help', 'btype', 'loc'].filter(k => f[k]).length;
   body.innerHTML = `<div class="filters">
       <div class="filter-row">
         <input type="search" id="pf-q" placeholder="Search name, skill, job, place or business" value="${esc(f.q)}" aria-label="Search profiles">
         ${S.myPersonId ? btn('myprofile', 'primary small', 'i-user', 'My profile') : ''}
       </div>
-      <div class="filter-row">
+      <details class="fmore" ${S.pfOpen || innerWidth > 700 ? 'open' : ''}><summary><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg>Filters${nf ? ` (${nf} on)` : ''}</summary><div class="filter-row">
         <select data-k="skill" aria-label="Skill">${opt(allSkills.map(s => [s, s]), f.skill, 'Any skill')}</select>
         <select data-k="profession" aria-label="Profession">${opt(allProfessions().map(s => [s, s]), f.profession, 'Any profession')}</select>
         <select data-k="emp" aria-label="Work status">${opt(EMPLOYMENT.slice(1), f.emp, 'Any work status')}</select>
@@ -2427,8 +2449,8 @@ function renderPeople() {
         <select data-k="help" aria-label="Help with">${opt(HELP.map(s => [s, s]), f.help, 'Any help')}</select>
         <select data-k="btype" aria-label="Business type">${opt(BUSINESS.map(s => [s, s]), f.btype, 'Any business')}</select>
         <select data-k="loc" aria-label="Place">${opt(locs.map(s => [s, s]), f.loc, 'Anywhere')}</select>
-      </div>
-      <div class="filter-row">${[['seeking', 'Looking for work'], ['help', 'Available to help'], ['business', 'Has a business'], ['skills', 'Has skills']].map(([k, l]) => `<button class="toggle" data-flag="${k}" aria-pressed="${f.flags.has(k)}">${l}</button>`).join('')}
+      </div></details>
+      <div class="filter-row flags">${[['seeking', 'Looking for work'], ['help', 'Available to help'], ['business', 'Has a business'], ['skills', 'Has skills']].map(([k, l]) => `<button class="toggle" data-flag="${k}" aria-pressed="${f.flags.has(k)}">${l}</button>`).join('')}
         <button class="btn ghost small" data-p="clear">Clear filters</button></div>
     </div>
     <div class="result-bar"><span><strong>${res.length}</strong> ${res.length === 1 ? 'person' : 'people'} found · ${S.profiles.size} profiles shared</span>
@@ -2456,6 +2478,7 @@ $('#people-body').addEventListener('input', e => {
 });
 $('#people-body').addEventListener('change', e => { const k = e.target.dataset.k; if (k) { S.pf[k] = e.target.value; renderPeople(); } });
 $('#people-body').addEventListener('click', e => {
+  if (e.target.closest('summary')) S.pfOpen = !e.target.closest('details').open;
   const t = e.target.closest('button'); if (!t) return;
   if (t.dataset.flag) { S.pf.flags.has(t.dataset.flag) ? S.pf.flags.delete(t.dataset.flag) : S.pf.flags.add(t.dataset.flag); renderPeople(); }
   else if (t.dataset.open) openPanel(t.dataset.open);
@@ -2679,7 +2702,7 @@ $('#chat-body').addEventListener('click', e => {
   else if (t.dataset.open) openPanel(t.dataset.open);
 });
 document.addEventListener('click', e => {
-  const c = e.target.closest('[data-chat]'); if (c) { e.preventDefault(); if (!$('#panel').hidden) closePanel(); openChat(c.dataset.chat); return; }
+  const c = e.target.closest('[data-chat]'); if (c) { e.preventDefault(); closePanel(); openChat(c.dataset.chat); return; }
   if (e.target.closest('[data-goto-chat]')) setView('chat');
 });
 function chatButton(pid, cls = 'small') {
@@ -2696,7 +2719,7 @@ function setView(v) {
   document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.dataset.view === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   ['tree', 'people', 'chat', 'news', 'admin'].forEach(k => { $('#view-' + k).hidden = k !== v; });
   scrollTo(0, 0);
-  if (v !== 'tree' && !$('#panel').hidden) closePanel();
+  if (v !== 'tree') closePanel();
 
   if (v === 'news') { renderNews(); localStorage.setItem('ft-news-seen', String(Date.now())); }
   if (v === 'admin') renderAdmin();
@@ -2872,10 +2895,22 @@ function startRoleFeeds() {
     roleUnsubs.push(onSnapshot(collection(db, 'admins'), s => { S.adminsList = s.docs.map(d => ({ email: d.id, ...d.data() })); rerenderViews(); }, err));
   }
 }
-function refreshPanel() { const id = $('#panel').dataset.id; if (!$('#panel').hidden && id && S.persons.has(id)) openPanel(id); }
+function refreshPanel() { const id = $('#panel').dataset.id; if (panelOpen() && id && S.persons.has(id)) openPanel(id); }
 function refreshAfterAuth() { renderAccount(); renderBanner(); updateBadges(); renderBranch(); refreshPanel(); rerenderViews(); if (S.view === 'admin' && !hasDesk()) setView('tree'); }
 
+/* shortcuts at the top of the overview */
+function renderQuick() {
+  const b = $('#qa-me'); if (b) b.querySelector('b').textContent = S.myPersonId ? 'My place in the tree' : S.user ? 'Find my name' : 'Sign in';
+}
+$('#quick').addEventListener('click', e => {
+  const k = e.target.closest('[data-q]')?.dataset.q;
+  if (k === 'tree') $('#tree-wrap').scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+  else if (k === 'events') setView('news');
+  else if (k === 'print') $('#print-tree').click();
+  else if (k === 'me') { if (S.myPersonId && P(S.myPersonId)) reveal(S.myPersonId); else if (S.user) { $('#q').scrollIntoView({ block: 'center' }); $('#q').focus(); } else signIn(); }
+});
 function renderAccount() {
+  renderQuick();
   const el = $('#account');
   if (!S.user) { el.innerHTML = `<button class="btn google" id="signin"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg><span>Sign in</span></button>`; $('#signin').onclick = signIn; return; }
   const u = S.user;

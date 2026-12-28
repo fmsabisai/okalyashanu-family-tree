@@ -238,12 +238,13 @@ While you wait, the yellow bar at the top says your request is waiting. If it ta
 
 <h2>8 · A person’s card</h2>
 <div class="grid2"><div>
-<p>Tapping a name opens their card (on phones it slides up from the bottom; swipe down or tap ✕ to close). It shows:</p>
+<p>Tap a person in the tree, or a name in a list, to open their card in its own window. On phones it slides up from the bottom. <strong>To close it</strong>, tap the ✕ in the corner, tap anywhere outside the card, or pull it down on a phone. Tap a parent or child in the card to go to them; the arrow in the corner brings you back.</p>
+<p>At the top are the things people do most: <span class="ui">Add child</span> (or <span class="ui">Sign in</span>, <span class="ui">This is me</span> or <span class="ui">Help this person</span>), <span class="ui">Show in tree</span>, <span class="ui">Share link</span> and <span class="ui">Print branch</span>. On phones, switch between <span class="ui">Family</span> and <span class="ui">Actions</span>. The card shows:</p>
 <ul><li><strong>Lineage</strong>: parents, grandparents and so on, up to the first ancestor.</li>
 <li><strong>Children</strong>: tap a child to go to them.</li>
 <li><strong>In loving memory</strong>: date of death, burial date and place, for relatives who have passed away.</li>
 <li><strong>Profile</strong>: age, where they live, work, skills, business and contact buttons (members only).</li>
-<li><strong>Actions</strong>, depending on what you are allowed to do: <span class="ui">Add child</span>, <span class="ui">Edit name</span>, <span class="ui">Add photo</span>, <span class="ui">Show in tree</span>, <span class="ui">Chat</span>, <span class="ui">Share news about this person</span>, <span class="ui">This is me</span>, <span class="ui">Help this person</span>, <span class="ui">Recommend as Onkungulu Yezimo</span>.</li>
+<li><strong>Actions</strong>, in groups, depending on what you are allowed to do: <em>Family members</em> (<span class="ui">Arrange children by birth order</span>), <em>Details and photo</em> (<span class="ui">Edit name</span>, <span class="ui">Add photo</span>) and <em>Support and news</em> (<span class="ui">Help this person</span>, <span class="ui">Share news about this person</span>, <span class="ui">Recommend as Onkungulu Yezimo</span>).</li>
 <li><strong>Share link</strong>: every person’s card has <span class="ui">Share link</span>. On a phone it opens the share menu (WhatsApp, SMS, email); on a computer it copies the link. Whoever opens the link lands in the family tree, unfolded straight to that person with their card open: handy for “this is where Grandma sits in the tree”.</li></ul>
 </div><div>{fig('member-panel.png', 'A person’s card with the actions a member sees', 'tall')}</div></div>
 

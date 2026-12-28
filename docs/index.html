@@ -17,7 +17,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=26">
+  <link rel="stylesheet" href="css/app.css?v=27">
+  <link rel="stylesheet" href="css/ui.css?v=27">
   <script>
     (function () {
       try {
@@ -121,6 +122,12 @@
     <section id="view-tree" class="view" aria-label="Overview">
       <div id="global-notice" class="banner global-notice" role="status" hidden></div>
       <div id="onboard-banner" class="banner" hidden></div>
+      <nav class="quick" id="quick" aria-label="Shortcuts">
+        <button class="qa" data-q="tree"><span class="mact-ic"><svg class="ico" aria-hidden="true"><use href="#i-tree"/></svg></span><b>See the family tree</b></button>
+        <button class="qa" data-q="me" id="qa-me"><span class="mact-ic"><svg class="ico" aria-hidden="true"><use href="#i-me"/></svg></span><b>Sign in</b></button>
+        <button class="qa" data-q="events"><span class="mact-ic"><svg class="ico" aria-hidden="true"><use href="#i-calendar"/></svg></span><b>Family events</b></button>
+        <button class="qa" data-q="print"><span class="mact-ic"><svg class="ico" aria-hidden="true"><use href="#i-print"/></svg></span><b>Print the tree</b></button>
+      </nav>
       <section class="block" aria-labelledby="dash-h">
         <div class="sec-head"><div><h1 id="dash-h">Family at a glance</h1><p class="muted" id="dash-note"></p></div><button class="btn small" id="share-glance" hidden><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>Share as picture</button></div>
         <div class="online-now" id="online-now" hidden></div>
@@ -186,15 +193,17 @@
     </footer>
   </main>
 
-  <aside id="panel" class="panel" aria-labelledby="panel-name" hidden>
+  <!-- one person: a window on computers, a sheet from below on phones -->
+  <dialog id="panel" class="panel" aria-labelledby="panel-name">
     <div class="panel-grip" aria-hidden="true"></div>
-    <button class="panel-close" id="panel-close" aria-label="Close details">
-      <svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
     <div id="panel-body"></div>
-  </aside>
+    <button type="button" class="m-x" id="panel-close" aria-label="Close" title="Close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
+    <p class="sr" id="panel-live" role="status"></p>
+  </dialog>
 
   <dialog id="dialog" aria-labelledby="dialog-title">
     <form method="dialog" id="dialog-form">
+      <button type="button" class="m-x" id="dialog-x" aria-label="Close" title="Close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
       <h2 id="dialog-title"></h2>
       <div id="dialog-body"></div>
       <div class="dialog-actions">
@@ -204,7 +213,7 @@
     </form>
   </dialog>
 
-  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
 
   <!-- icon sprite -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -265,6 +274,7 @@
   </svg>
 
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
-  <script type="module" src="js/app.js?v=26"></script>
+  <script type="module" src="js/app.js?v=27"></script>
+  <script type="module" src="js/ui.js?v=27"></script>
 </body>
 </html>
