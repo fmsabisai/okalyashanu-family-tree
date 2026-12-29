@@ -39,6 +39,19 @@ const panel = $('#panel'), dialog = $('#dialog'), form = $('#dialog-form');
 const closePerson = () => $('#panel-close').click();
 outside(panel, closePerson); const tall = on => { panel.classList.toggle('tall', on); const g = $('#panel-grip'); g.setAttribute('aria-expanded', String(on)); g.setAttribute('aria-label', on ? 'Show less, and more of the tree' : 'Show more of this person'); };
 swipe(panel, () => $('#panel-body'), closePerson, tall);
+/* a card floating beside the tree can be flicked off to the right on a touch screen */
+{
+  let x0 = null, y0 = 0, on = false;
+  const back = () => { panel.style.transform = ''; panel.style.transition = ''; x0 = null; on = false; };
+  panel.addEventListener('touchstart', e => { x0 = null; if (!panel.classList.contains('side') || e.touches.length > 1 || e.target.closest('input,textarea,select')) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; on = false; }, { passive: true });
+  panel.addEventListener('touchmove', e => {
+    if (x0 === null) return; const dx = e.touches[0].clientX - x0, dy = Math.abs(e.touches[0].clientY - y0);
+    if (!on) { if (dy > 12 || dx < -12) { x0 = null; return; } if (dx < 14 || dx < dy * 1.5) return; on = true; panel.style.animation = 'none'; panel.style.transition = 'none'; }
+    if (e.cancelable) e.preventDefault(); panel.style.transform = `translateX(${Math.max(0, dx)}px)`; panel.dataset.dx = dx;
+  }, { passive: false });
+  panel.addEventListener('touchend', () => { if (!on) return; if (+panel.dataset.dx > 90) { panel.style.animation = ''; x0 = null; on = false; closePerson(); } else { panel.style.transition = 'transform .25s cubic-bezier(.2,.9,.3,1)'; panel.style.transform = ''; x0 = null; on = false; } });
+  panel.addEventListener('touchcancel', back);
+}
 $('#panel-grip').onclick = () => { if (panel.classList.contains('sheet')) tall(!panel.classList.contains('tall')); };
 panel.addEventListener('close', () => tall(false));
 

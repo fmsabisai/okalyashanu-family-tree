@@ -311,7 +311,8 @@ function burst(id) {
       .attr('cx', cx + Math.cos(a) * d).attr('cy', cy + Math.sin(a) * d + 20 * s).attr('rx', 0).attr('ry', 0).remove();
   }
 }
-function visibleBox() { const box = svg.node().getBoundingClientRect(); return { box, w: Math.max(120, box.width), h: Math.max(160, box.height) }; }
+let treeBox = null;                               // where the tree is heading while its block slides
+function visibleBox() { const box = treeBox || svg.node().getBoundingClientRect(); return { box, w: Math.max(120, box.width), h: Math.max(160, box.height) }; }
 function focusOn(id, { k, dur = 750, fy = .55 } = {}) {
   const p = S.pos.get(id); if (!p) return;
   const { box, w, h } = visibleBox(); if (!box.width) return;
@@ -591,34 +592,51 @@ function btn(act, cls, ico, label) { return BTN(act, cls, ico, label); }
 const BTN = (act, cls, ico, label) => `<button class="btn ${cls}" data-act="${act}"><svg class="ico" aria-hidden="true"><use href="#${ico}"/></svg>${label}</button>`;
 
 let panelTrail = [], panelTimer;                 // people looked at before this one, for the Back button
-/* Where the person's window goes. While the tree is on screen it shares the space with it: at the side when there is width for it
-   (computers, tablets and phones held sideways), or as a half-height sheet below the tree (upright phones). Elsewhere it is a pop-up. */
+/* Where the person's window goes. While the tree is on screen it is a floating card of its own next to the tree block: the block slides
+   to the left edge and the card takes the right (computers, tablets and phones held sideways), or the card floats below the tree
+   (upright phones). Elsewhere it is a pop-up. */
 const sideFits = matchMedia('(min-width: 900px), (min-width: 560px) and (orientation: landscape)');
 const docked = () => { const c = $('#panel').classList; return panelOpen() && c.contains('docked') ? (c.contains('side') ? 'side' : 'sheet') : ''; };
 function splitTree(mode) {
   const w = $('#tree-wrap'), body = document.body;
   body.classList.toggle('split', !!mode); w.classList.toggle('split-side', mode === 'side'); w.classList.toggle('split-sheet', mode === 'sheet');
+  body.classList.toggle('split-beside', mode === 'side');
   if (!mode) return;
+  const block = $('#tree-block'), stage = $('#tree-stage'), main = $('#main');
+  if (mode === 'side') { const pad = parseFloat(getComputedStyle(main).paddingLeft) || 16; stage.style.setProperty('--out', Math.max(0, stage.parentElement.getBoundingClientRect().left - pad) + 'px'); }
   const nav = $('.mainnav'), ns = getComputedStyle(nav), bottom = mode === 'side' && ns.position === 'fixed' && ns.visibility !== 'hidden' ? nav.offsetHeight : 0;
-  const used = mode === 'sheet' ? $('#panel').offsetHeight : bottom + 16;
-  w.style.setProperty('--vis', Math.max(160, innerHeight - barHeight() - used) + 'px');
+  const used = mode === 'sheet' ? $('#panel').offsetHeight + 16 : bottom + 2 * edgeGap() + (isTreeFull() ? 0 : block.offsetHeight - w.offsetHeight);
+  w.style.setProperty('--vis', Math.max(mode === 'side' ? 220 : 160, innerHeight - barHeight() - used) + 'px');
+}
+const edgeGap = () => innerHeight < 500 ? 8 : 14;
+// Slide the tree block from where it was to its new place, so the eye can follow it.
+let slideAnims = [];
+const treePlace = () => { const b = $('#tree-block').getBoundingClientRect(); return { x: b.left, w: b.width, h: $('#tree-wrap').offsetHeight }; };
+function slideTree(from) {
+  slideAnims.forEach(a => a.cancel()); slideAnims = []; treeBox = null;
+  const to = treePlace(); if (reduceMotion || isTreeFull() || !from.w || !to.w || (Math.abs(from.w - to.w) < 2 && Math.abs(from.h - to.h) < 2)) return;
+  treeBox = svg.node().getBoundingClientRect();
+  const o = { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' };
+  slideAnims = [$('#tree-block').animate([{ width: from.w + 'px', marginLeft: from.x - to.x + 'px' }, { width: to.w + 'px', marginLeft: '0px' }], o), $('#tree-wrap').animate([{ height: from.h + 'px', maxHeight: 'none' }, { height: to.h + 'px', maxHeight: 'none' }], o)];
+  const mine = slideAnims; mine[0].onfinish = () => { if (mine === slideAnims) treeBox = null; };
 }
 const barHeight = () => { const b = $('.appbar'); return getComputedStyle(b).position === 'sticky' ? b.offsetHeight : 0; };
 // Bring the tree into view under the top bar, only when part of it is out of sight.
 function alignTree() {
   if (isTreeFull()) return;
-  const r = $('#tree-wrap').getBoundingClientRect(), bar = barHeight(), gap = docked() === 'sheet' ? 0 : 8, room = innerHeight - (docked() === 'sheet' ? $('#panel').offsetHeight : 0);
+  const r = $(docked() === 'side' ? '#tree-block' : '#tree-wrap').getBoundingClientRect(), bar = barHeight(), gap = docked() === 'sheet' ? 0 : edgeGap(), room = innerHeight - (docked() === 'sheet' ? $('#panel').offsetHeight : 0);
   if (r.top < bar - 1 || (r.bottom > room + 1 && r.top > bar + gap + 1)) scrollTo({ top: scrollY + r.top - bar - gap, behavior: reduceMotion ? 'auto' : 'smooth' });
 }
 function placePanel() {
   const panel = $('#panel'), mode = S.view === 'tree' && S.tab === 'tree' ? (sideFits.matches ? 'side' : 'sheet') : '', now = !panel.classList.contains('docked') ? '' : panel.classList.contains('side') ? 'side' : 'sheet';
-  if (panel.open && mode === now) { if (mode && !document.body.classList.contains('split')) splitTree(mode); return false; }
+  const from = treePlace(); panel.removeAttribute('style');
+  if (panel.open && mode === now) { if (mode && !document.body.classList.contains('split')) { splitTree(mode); slideTree(from); } return false; }
   if (panel.open) panel.close();
   panel.classList.toggle('docked', !!mode); panel.classList.toggle('side', mode === 'side'); panel.classList.toggle('sheet', mode === 'sheet'); panel.classList.remove('tall');
-  const host = mode === 'side' ? $('#tree-wrap') : document.body; if (panel.parentNode !== host) host.append(panel);
+  const host = mode === 'side' ? $('#tree-stage') : document.body; if (panel.parentNode !== host) host.append(panel);
   const grip = $('#panel-grip'); grip.tabIndex = mode === 'sheet' ? 0 : -1; grip.toggleAttribute('aria-hidden', mode !== 'sheet'); if (mode !== 'sheet') grip.setAttribute('aria-hidden', 'true');
   if (mode) panel.show(); else panel.showModal();
-  splitTree(mode); if (mode) alignTree();
+  splitTree(mode); if (mode) { alignTree(); slideTree(from); }
   return true;
 }
 // Turning the phone or resizing the window moves the person's window to the better side, still open.
@@ -629,7 +647,10 @@ addEventListener('resize', () => { if (innerWidth === dockW) return; dockW = inn
   if (S.selected) focusBranch(S.selected);
 }, 160); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && docked() && !document.querySelector('dialog[open]:not(.docked)') && !e.target.closest?.('input, select, textarea, [role=dialog]')) closePanel(); });
-svg.on('click.dock', e => { if (docked() && e.target.isConnected && !e.target.closest('g.node')) closePanel(); });      // an empty spot in the tree; dragging does not count
+// Clicking anywhere outside the floating card closes it. Another person, the tree's own buttons and the text-size buttons keep it open; dragging does not count.
+let openings = 0, outsideAt = -1;
+document.addEventListener('pointerdown', e => { outsideAt = docked() && e.isPrimary && !e.button && !e.target.closest('#panel, g.node, .tree-tools, .zoom-ctrls, #crumbs, dialog, [popover], .tbtn') ? openings : -1; }, true);
+document.addEventListener('click', () => { if (docked() && outsideAt === openings) closePanel(); outsideAt = -1; });
 const panelOpen = () => $('#panel').open && !$('#panel').classList.contains('closing');
 function openPanel(id, back = false) {
   const p = P(id); if (!p) return;
@@ -732,7 +753,7 @@ function openPanel(id, back = false) {
   panelTab(same ? panel.dataset.tab : 'info');
   clearTimeout(panelTimer); panel.classList.remove('closing'); hideTip();
   placePanel();
-  if (!same) $('#panel-name').focus({ preventScroll: true }); else if (key) body.querySelector(key)?.focus({ preventScroll: true });
+  if (!same) { openings++; $('#panel-name').focus({ preventScroll: true }); } else if (key) body.querySelector(key)?.focus({ preventScroll: true });
   if (thumb && !full) loadFullPhoto(id);
 }
 function panelTab(t) {
@@ -742,13 +763,16 @@ function panelTab(t) {
 function closePanel() {
   const panel = $('#panel'); if (!panelOpen()) return;
   if (docked()) {                                  // give the tree its space back and keep the same spot in the middle
-    const a = visibleBox(); splitTree(''); const b = visibleBox(), k = d3.zoomTransform(svg.node()).k;
+    const r = panel.getBoundingClientRect(), from = treePlace(); if (docked() === 'side') Object.assign(panel.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', right: 'auto', bottom: 'auto', width: r.width + 'px', height: r.height + 'px' });   // it floats away from where it was
+    const a = visibleBox(), y = $('#tree-wrap').getBoundingClientRect().top; splitTree('');
+    if (!isTreeFull()) scrollBy({ top: $('#tree-wrap').getBoundingClientRect().top - y, behavior: 'instant' });     // small screens: the headings return above the tree, so hold it still
+    slideTree(from); const b = visibleBox(), k = d3.zoomTransform(svg.node()).k;
     if (b.box.width) svg.transition().duration(reduceMotion ? 0 : 260).call(zoom.translateBy, (b.w - a.w) / 2 / k, (b.h - a.h) / 2 / k);
   }
   panel.classList.add('closing'); clearTimeout(panelTimer);
   panelTimer = setTimeout(() => panel.close(), reduceMotion ? 0 : 200);
 }
-$('#panel').addEventListener('close', () => { $('#panel').classList.remove('closing', 'enter'); $('#panel-live').textContent = ''; });
+$('#panel').addEventListener('close', () => { $('#panel').removeAttribute('style'); $('#panel').classList.remove('closing', 'enter'); $('#panel-live').textContent = ''; });
 $('#panel').addEventListener('cancel', e => { if (e.target === e.currentTarget) { e.preventDefault(); closePanel(); } });   // Escape, or Back on Android
 $('#panel-close').onclick = closePanel;
 $('#panel').addEventListener('click', e => {

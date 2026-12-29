@@ -237,11 +237,11 @@ While you wait, the yellow bar at the top says your request is waiting. If it ta
 </div><div>{fig('phone-tree.png', 'The family tree as a pearl millet plant', 'tall')}</div></div>
 <div class="grid2">{fig('search.png', 'Search for any name')}{fig('memorial.png', 'Remembering relatives who have passed away')}</div>
 
-<div class="grid2">{fig('split-computer.png', 'On a computer: the tree on the left, the person on the right')}{fig('split-phone.png', 'On a phone: the tree above, the person below')}</div>
+<div class="grid2">{fig('split-computer.png', 'On a computer: the tree moves left, the person’s card floats on the right')}{fig('split-phone.png', 'On a phone: the tree above, the person below')}</div>
 
 <h2>8 · A person’s card</h2>
 <div class="grid2"><div>
-<p>Tap a person in the tree to open their card <strong>next to the tree</strong>: on the right on a computer or a phone held sideways, and below the tree on an upright phone. Pull the card up to see all of it. From a list of names, the card opens in its own window. <strong>To close it</strong>, tap the ✕ in the corner, tap an empty spot beside it, or pull it down on a phone. Tap a parent or child in the card to go to them; the arrow in the corner brings you back.</p>
+<p>Tap a person in the tree to open their card, a <strong>separate block next to the tree</strong>: the tree moves to the left and the card floats on the right on a computer or a phone held sideways. On an upright phone it floats below the tree. Pull the card up to see all of it. From a list of names, the card opens in its own window. <strong>To close it</strong>, tap the ✕ in the corner, tap anywhere outside it, or pull it down on a phone (to the right when the phone is sideways). Tap a parent or child in the card to go to them; the arrow in the corner brings you back.</p>
 <p>At the top are the things people do most: <span class="ui">Add child</span> (or <span class="ui">Sign in</span>, <span class="ui">This is me</span> or <span class="ui">Help this person</span>), <span class="ui">Show in tree</span>, <span class="ui">Share link</span> and <span class="ui">Print branch</span>. On phones, switch between <span class="ui">Family</span> and <span class="ui">Actions</span>. The card shows:</p>
 <ul><li><strong>Lineage</strong>: parents, grandparents and so on, up to the first ancestor.</li>
 <li><strong>Children</strong>: tap a child to go to them.</li>

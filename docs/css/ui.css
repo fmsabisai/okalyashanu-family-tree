@@ -237,26 +237,34 @@ html.hc .mfab, html.hc .ptabs button[aria-pressed=true], html.hc .m-x:hover { ba
 html.hc .btn:hover { background: #222 !important; color: #fff; } html.hc .btn.primary:hover { background: #ffd400 !important; color: #000 !important; } html.hc .tabs button[aria-pressed=true], html.hc .seg button[aria-pressed=true] { background: #ffd400; color: #000; }
 html.hc .pc .descent button:hover, html.hc .pc .kid:hover { background: #222; color: #ffd400; } html.hc .pc .icon-act { color: #fff; } html.hc .pc .icon-act:hover { color: #000; }
 
-/* ---- split screen: the tree stays in view beside the person (computers, sideways phones) or above them (upright phones) ---- */
-.tree-wrap { --dock: clamp(min(320px, 50%), 36%, 430px); }
+/* ---- the person's window as a floating card of its own: beside the tree block (computers, sideways phones) or below the tree (upright phones) ---- */
+.tree-stage { min-width: 0; }
 :root { --sheet: clamp(240px, 47svh, 460px); }
+body { --dock: clamp(min(320px, 46vw), 33vw, 460px); --gap: 14px; }
+body.split-beside .tree-stage { --out: 0px; display: grid; grid-template-columns: minmax(0, 1fr) var(--dock); gap: 16px; margin: 0 calc(-1 * var(--out)); }
+body.split-beside #tree-block { min-width: 0; }
 dialog.panel.docked { margin: 0; max-width: none; max-height: none; }
-dialog.panel.docked.side { position: absolute; inset: 0 0 0 auto; width: var(--dock); height: 100%; z-index: 6; border-radius: 0; border-left: 1px solid var(--line); box-shadow: -12px 0 32px rgba(0,0,0,.18); }
-dialog.panel.docked.side[open] { animation: dock-in .34s var(--ease) both; } dialog.panel.docked.side.closing { animation: dock-out .2s ease-in both; }
-dialog.panel.docked.sheet { position: fixed; inset: auto 0 0 0; width: 100%; height: var(--sheet); z-index: 190; border-radius: 26px 26px 0 0; box-shadow: 0 -10px 34px rgba(0,0,0,.3); transition: height .32s var(--ease); }
-dialog.panel.docked.sheet.tall { height: calc(100svh - 44px - var(--sat, 0px)); }
-dialog.panel.docked.sheet[open] { animation: sheet-in .34s var(--ease) both; } dialog.panel.docked.sheet.closing { animation: sheet-out .22s ease-in both; }
-@keyframes dock-in { from { transform: translateX(100%); } } @keyframes dock-out { to { transform: translateX(100%); } }
+dialog.panel.docked.side { position: relative; inset: auto; width: auto; height: auto; min-width: 0; align-self: stretch; contain: size; z-index: 6; border-radius: 28px; border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--line)); box-shadow: 0 2px 6px rgba(20,14,6,.12), 0 14px 28px rgba(20,14,6,.16), 0 34px 70px rgba(20,14,6,.22); }
+dialog.panel.docked.side[open] { animation: float-in .52s var(--spring) .06s both; } dialog.panel.docked.side.closing { animation: float-out .2s ease-in both; z-index: 185; }
+@keyframes float-in { from { opacity: 0; transform: translateX(70px) scale(.94); } 45% { opacity: 1; } } @keyframes float-out { to { opacity: 0; transform: translateX(46px) scale(.95); } }
+dialog.panel.docked.sheet { position: fixed; inset: auto 8px calc(8px + var(--sab, 0px)) 8px; width: auto; height: var(--sheet); z-index: 190; border-radius: 26px; border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--line)); box-shadow: 0 2px 6px rgba(20,14,6,.14), 0 16px 44px rgba(20,14,6,.34); transition: height .32s var(--ease); }
+dialog.panel.docked.sheet.tall { height: calc(100svh - 52px - var(--sat, 0px) - var(--sab, 0px)); }
+dialog.panel.docked.sheet[open] { animation: sheet-in .4s var(--ease) both; } dialog.panel.docked.sheet.closing { animation: sheet-out .22s ease-in both; }
 .docked #panel-body { flex: 1; }
-.tree-wrap.split-side { max-height: var(--vis); } .tree-wrap.split-side #tree { width: calc(100% - var(--dock)); }
-.tree-wrap.split-sheet { height: var(--vis); min-height: 0; margin-bottom: var(--sheet); }
-body.tree-full .tree-wrap.split-sheet { margin: 0; bottom: var(--sheet); } body.tree-full .tree-wrap.split-side { max-height: none; }
-.split-side .tree-tools { max-width: calc(100% - var(--dock) - 72px); } .split-side .zoom-ctrls { right: calc(10px + var(--dock)); }
-.tree-wrap.split-side .t-btn span { display: none; } .tree-wrap.split-side .t-btn { width: 42px; height: 42px; padding: 0; justify-content: center; }
-body.tree-full .split-side .tree-tools, body.tree-full .split-side .zoom-ctrls, body.tree-full .split-side #tree-full { right: calc(12px + var(--dock)); }
+.tree-wrap.split-side { height: var(--vis); min-height: 0; }
+.tree-wrap.split-sheet { height: var(--vis); min-height: 0; margin-bottom: calc(var(--sheet) + 16px); }
+body.split:not(.split-beside) .mainnav { visibility: hidden; }
+/* full screen: the scene fills everything and the card floats over its right side; the tree itself keeps to the left of the card */
+body.tree-full dialog.panel.docked.side:not(.closing) { position: fixed; inset: var(--gap) calc(var(--gap) + var(--sar, 0px)) var(--gap) auto; width: var(--dock); z-index: 185; }
+body.tree-full .tree-wrap.split-side #tree { width: calc(100% - var(--dock) - 28px - var(--sar, 0px)); overflow: visible; }
+body.tree-full .tree-wrap.split-sheet { margin: 0; bottom: calc(var(--sheet) + 16px); }
+/* messages appear over the tree, not over the card */
+body.split-beside .toast { left: calc((100vw - var(--dock)) / 2 - 8px); max-width: calc(100vw - var(--dock) - 48px); }
 body.tree-full .split-sheet .tree-tools { flex-direction: row; right: auto; bottom: auto; left: calc(12px + var(--sal, 0px)); top: calc(72px + var(--sat, 0px)); }
+@media (max-width: 1599px) { .tree-wrap.split-side .tree-tools { max-width: calc(100% - 72px); } .tree-wrap.split-side .t-btn span { display: none; } .tree-wrap.split-side .t-btn { width: 42px; height: 42px; padding: 0; justify-content: center; } }
 .split-side .legend, .split-sheet .legend { display: none; }
-@media (max-height: 500px) and (orientation: landscape) { body.split .appbar { position: static; } body.split .mainnav { visibility: hidden; } .tree-wrap.split-side { height: var(--vis); } }
+@media (max-height: 500px) and (orientation: landscape) { body { --gap: 8px; } body.split .appbar { position: static; } body.split .mainnav { visibility: hidden; }
+  body.split-beside .tree-stage { gap: 10px; } body.split-beside #tree-block { padding: 8px; } body.split-beside #tree-block .sec-head, body.split-beside #crumbs { display: none; } dialog.panel.docked.side { border-radius: 22px; } }
 
 /* the person's window when it is narrow because it shares the screen */
 .docked .ph { padding: 20px 62px 16px 18px; gap: 14px; } .docked.sheet .ph { padding-top: 24px; } .docked.has-back .ph { padding-left: 18px; } .docked.has-back .ph-av { margin-left: 46px; }
