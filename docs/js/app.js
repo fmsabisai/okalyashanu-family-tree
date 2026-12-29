@@ -130,8 +130,8 @@ const gSoil = gRoot.append('g').attr('class', 'soil');
 const gLinks = gRoot.append('g');
 const gLeaves = gRoot.append('g');
 const gNodes = gRoot.append('g');
-const gFx = gRoot.append('g');
-const zoom = d3.zoom().scaleExtent([0.12, 2.5]).on('zoom', e => gRoot.attr('transform', e.transform));
+const gFx = gRoot.append('g').attr('pointer-events', 'none');
+const zoom = d3.zoom().extent(() => { const { w, h } = visibleBox(); return [[0, 0], [w, h]]; }).scaleExtent([0.12, 2.5]).on('zoom', e => gRoot.attr('transform', e.transform));
 svg.call(zoom).on('dblclick.zoom', null);
 
 function dims() {
@@ -321,6 +321,17 @@ function focusOn(id, { k, dur = 750, fy = .55 } = {}) {
   const tx = w / 2 - p.x * scale, ty = h * fy - (p.y - ST - HH / 2) * scale;
   svg.transition().duration(reduceMotion ? 0 : dur).ease(d3.easeCubicInOut).call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(scale));
 }
+// Show a person together with their children, as large as the space beside (or above) their window allows.
+function focusBranch(id) {
+  const p = S.pos.get(id), { box, w, h } = visibleBox(); if (!p || !box.width) return;
+  const { ST, HH, LW, LH, LY } = dims(), small = w < 560;
+  const pts = [p, ...(S.expanded.has(id) ? childIds(id) : []).map(c => S.pos.get(c)).filter(Boolean)], xs = pts.map(q => q.x), ys = pts.map(q => q.y);
+  const x0 = Math.min(...xs) - LW / 2, x1 = Math.max(...xs) + LW / 2, y0 = Math.min(...ys) - ST - HH, y1 = Math.max(...ys) + LY + LH;
+  const top = 60, side = small ? 10 : 24, low = small ? 12 : 24, fw = w - 2 * side, fh = Math.max(90, h - top - low);
+  const least = small ? .4 : .34, fit = Math.min(fw / (x1 - x0), fh / (y1 - y0)), k = Math.max(least, Math.min(fit, 1.1, Math.max(d3.zoomTransform(svg.node()).k, .8)));
+  const cx = (x1 - x0) * k > fw + 1 ? p.x : (x0 + x1) / 2;                       // a very wide family: keep the parent in the middle
+  svg.transition().duration(reduceMotion ? 0 : 750).ease(d3.easeCubicInOut).call(zoom.transform, d3.zoomIdentity.translate(w / 2 - cx * k, top + fh / 2 - (y0 + y1) / 2 * k).scale(k));
+}
 function fitAll(maxK = 1.1) {
   const b = gRoot.node().getBBox(); if (!b.width) return;
   const { w, h } = visibleBox();
@@ -330,7 +341,7 @@ function fitAll(maxK = 1.1) {
 $('#zoom-in').onclick = () => svg.transition().duration(300).call(zoom.scaleBy, 1.3);
 $('#zoom-out').onclick = () => svg.transition().duration(300).call(zoom.scaleBy, 1 / 1.3);
 $('#zoom-fit').onclick = () => fitAll();
-function collapseAll() { S.expanded = new Set([S.rootId]); S.selected = null; update(S.rootId); setTimeout(() => fitAll(1), 60); }
+function collapseAll() { closePanel(); S.expanded = new Set([S.rootId]); S.selected = null; update(S.rootId); setTimeout(() => fitAll(1), 60); }
 $('#collapse-all').onclick = () => { collapseAll(); toast('Folded back to the first generations'); };
 
 /* ----- tree tools: expand all, one branch at a time, full screen ----- */
@@ -362,7 +373,8 @@ function setTreeFull(on) {
   b.title = on ? 'Back to the normal page' : 'Show the tree on the whole screen';
   if (on) { const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el)?.catch?.(() => {}); }
   else if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document)?.catch?.(() => {});
-  hideTip(); setTimeout(() => (S.selected && S.pos.get(S.selected) ? focusOn(S.selected) : fitAll(1)), 250);
+  hideTip(); setTimeout(() => (S.selected && S.pos.get(S.selected) ? (docked() ? focusBranch : focusOn)(S.selected) : fitAll(1)), 250);
+  if (docked()) { splitTree(docked()); if (!on) alignTree(); }
   if (on) toast(matchMedia('(hover: none)').matches ? 'Drag to move, pinch to zoom. Swipe down from the top edge to leave full screen' : 'Drag to move, scroll to zoom. Press Esc to leave full screen');
 }
 // Leave full screen by swiping down from the top edge of the screen (touch screens).
@@ -389,10 +401,12 @@ $('#tree-full').onclick = () => setTreeFull(!isTreeFull());
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && isTreeFull() && !document.querySelector('dialog[open]')) setTreeFull(false); });
 
 function onNodeActivate(id, ev) {
-  const wasSelected = S.selected === id;
-  if (childIds(id).length) { if (S.expanded.has(id) && wasSelected) collapse(id); else { if (S.oneBranch) keepOnly(id); S.expanded.add(id); } }
-  S.selected = id; update(id); burst(id); openPanel(id);
-  setTimeout(() => focusOn(id), 60);
+  const has = childIds(id).length > 0, open = has && S.expanded.has(id), again = S.selected === id;
+  const fold = open && (again || !!ev?.target?.closest?.('.kids-badge')), shut = fold || (!has && again && panelOpen());   // folding never opens the menu
+  if (fold) collapse(id); else if (has) { if (S.oneBranch) keepOnly(id); S.expanded.add(id); }
+  S.selected = id; update(id); burst(id);
+  if (shut) closePanel(); else openPanel(id);
+  setTimeout(() => shut ? focusOn(id) : focusBranch(id), 60);
   if (ev?.type === 'keydown') setTimeout(() => gNodes.selectAll('g.node').filter(d => d.data === id).node()?.focus(), 650);
 }
 function collapse(id) { const st = [id]; while (st.length) { const c = st.pop(); S.expanded.delete(c); st.push(...childIds(c)); } }
@@ -402,8 +416,8 @@ function openBranch(id) {
   S.selected = id;
   if (S.view !== 'tree') setView('tree');
   if (S.tab !== 'tree') { S.tab = 'tree'; setTabs(); }
-  update(id); setTimeout(() => { focusOn(id); burst(id); }, 80);
-  const tw = $('#tree-wrap'); if (tw.getBoundingClientRect().top < 0 || tw.getBoundingClientRect().top > innerHeight * .5) tw.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+  update(id); setTimeout(() => { focusBranch(id); burst(id); }, 80);
+  alignTree();
 }
 function reveal(id) { openBranch(id); openPanel(id); }
 
@@ -509,7 +523,7 @@ function setTabs() {
   $('#tree-wrap').hidden = S.tab !== 'tree'; $('#list').hidden = S.tab !== 'list';
 }
 $('#tab-tree').onclick = () => { S.tab = 'tree'; setTabs(); };
-$('#tab-list').onclick = () => { S.tab = 'list'; setTabs(); renderOutline(); };
+$('#tab-list').onclick = () => { closePanel(); S.tab = 'list'; setTabs(); renderOutline(); };
 
 /* ----- outline ----- */
 let outlineIds = [];
@@ -577,6 +591,45 @@ function btn(act, cls, ico, label) { return BTN(act, cls, ico, label); }
 const BTN = (act, cls, ico, label) => `<button class="btn ${cls}" data-act="${act}"><svg class="ico" aria-hidden="true"><use href="#${ico}"/></svg>${label}</button>`;
 
 let panelTrail = [], panelTimer;                 // people looked at before this one, for the Back button
+/* Where the person's window goes. While the tree is on screen it shares the space with it: at the side when there is width for it
+   (computers, tablets and phones held sideways), or as a half-height sheet below the tree (upright phones). Elsewhere it is a pop-up. */
+const sideFits = matchMedia('(min-width: 900px), (min-width: 560px) and (orientation: landscape)');
+const docked = () => { const c = $('#panel').classList; return panelOpen() && c.contains('docked') ? (c.contains('side') ? 'side' : 'sheet') : ''; };
+function splitTree(mode) {
+  const w = $('#tree-wrap'), body = document.body;
+  body.classList.toggle('split', !!mode); w.classList.toggle('split-side', mode === 'side'); w.classList.toggle('split-sheet', mode === 'sheet');
+  if (!mode) return;
+  const nav = $('.mainnav'), ns = getComputedStyle(nav), bottom = mode === 'side' && ns.position === 'fixed' && ns.visibility !== 'hidden' ? nav.offsetHeight : 0;
+  const used = mode === 'sheet' ? $('#panel').offsetHeight : bottom + 16;
+  w.style.setProperty('--vis', Math.max(160, innerHeight - barHeight() - used) + 'px');
+}
+const barHeight = () => { const b = $('.appbar'); return getComputedStyle(b).position === 'sticky' ? b.offsetHeight : 0; };
+// Bring the tree into view under the top bar, only when part of it is out of sight.
+function alignTree() {
+  if (isTreeFull()) return;
+  const r = $('#tree-wrap').getBoundingClientRect(), bar = barHeight(), gap = docked() === 'sheet' ? 0 : 8, room = innerHeight - (docked() === 'sheet' ? $('#panel').offsetHeight : 0);
+  if (r.top < bar - 1 || (r.bottom > room + 1 && r.top > bar + gap + 1)) scrollTo({ top: scrollY + r.top - bar - gap, behavior: reduceMotion ? 'auto' : 'smooth' });
+}
+function placePanel() {
+  const panel = $('#panel'), mode = S.view === 'tree' && S.tab === 'tree' ? (sideFits.matches ? 'side' : 'sheet') : '', now = !panel.classList.contains('docked') ? '' : panel.classList.contains('side') ? 'side' : 'sheet';
+  if (panel.open && mode === now) { if (mode && !document.body.classList.contains('split')) splitTree(mode); return false; }
+  if (panel.open) panel.close();
+  panel.classList.toggle('docked', !!mode); panel.classList.toggle('side', mode === 'side'); panel.classList.toggle('sheet', mode === 'sheet'); panel.classList.remove('tall');
+  const host = mode === 'side' ? $('#tree-wrap') : document.body; if (panel.parentNode !== host) host.append(panel);
+  const grip = $('#panel-grip'); grip.tabIndex = mode === 'sheet' ? 0 : -1; grip.toggleAttribute('aria-hidden', mode !== 'sheet'); if (mode !== 'sheet') grip.setAttribute('aria-hidden', 'true');
+  if (mode) panel.show(); else panel.showModal();
+  splitTree(mode); if (mode) alignTree();
+  return true;
+}
+// Turning the phone or resizing the window moves the person's window to the better side, still open.
+let dockW = innerWidth, dockT;
+addEventListener('resize', () => { if (innerWidth === dockW) return; dockW = innerWidth; clearTimeout(dockT); dockT = setTimeout(() => {
+  if (!docked()) return;
+  if (!placePanel()) { splitTree(docked()); alignTree(); }
+  if (S.selected) focusBranch(S.selected);
+}, 160); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && docked() && !document.querySelector('dialog[open]:not(.docked)') && !e.target.closest?.('input, select, textarea, [role=dialog]')) closePanel(); });
+svg.on('click.dock', e => { if (docked() && e.target.isConnected && !e.target.closest('g.node')) closePanel(); });      // an empty spot in the tree; dragging does not count
 const panelOpen = () => $('#panel').open && !$('#panel').classList.contains('closing');
 function openPanel(id, back = false) {
   const p = P(id); if (!p) return;
@@ -678,7 +731,7 @@ function openPanel(id, back = false) {
   if (!same) { panel.classList.remove('enter'); void panel.offsetWidth; panel.classList.add('enter'); clearTimeout(openPanel.t); openPanel.t = setTimeout(() => panel.classList.remove('enter'), 1100); }
   panelTab(same ? panel.dataset.tab : 'info');
   clearTimeout(panelTimer); panel.classList.remove('closing'); hideTip();
-  if (!panel.open) panel.showModal();
+  placePanel();
   if (!same) $('#panel-name').focus({ preventScroll: true }); else if (key) body.querySelector(key)?.focus({ preventScroll: true });
   if (thumb && !full) loadFullPhoto(id);
 }
@@ -688,6 +741,10 @@ function panelTab(t) {
 }
 function closePanel() {
   const panel = $('#panel'); if (!panelOpen()) return;
+  if (docked()) {                                  // give the tree its space back and keep the same spot in the middle
+    const a = visibleBox(); splitTree(''); const b = visibleBox(), k = d3.zoomTransform(svg.node()).k;
+    if (b.box.width) svg.transition().duration(reduceMotion ? 0 : 260).call(zoom.translateBy, (b.w - a.w) / 2 / k, (b.h - a.h) / 2 / k);
+  }
   panel.classList.add('closing'); clearTimeout(panelTimer);
   panelTimer = setTimeout(() => panel.close(), reduceMotion ? 0 : 200);
 }
@@ -704,7 +761,7 @@ $('#panel').addEventListener('click', e => {
   if (tab) { panelTab(tab.dataset.ptab); const tb = tab.parentElement, bd = $('#panel-body'); bd.scrollTop = Math.min(bd.scrollTop, tb.previousElementSibling.offsetTop + tb.previousElementSibling.offsetHeight); return; }
   if (go) return S.view === 'tree' ? reveal(go.dataset.go) : openPanel(go.dataset.go);
   if (!act) return;
-  ({ add: () => addChild(id), edit: () => editPerson(id), move: () => moveDialog(id, false), movekids: () => moveDialog(id, true), arrange: () => arrangeChildren(id), center: () => { closePanel(); setTimeout(() => openBranch(id), 220); }, signin: () => { closePanel(); setTimeout(signIn, 220); }, sharelink: () => sharePerson(id), print: () => printDialog(id),
+  ({ add: () => addChild(id), edit: () => editPerson(id), move: () => moveDialog(id, false), movekids: () => moveDialog(id, true), arrange: () => arrangeChildren(id), center: () => { if (docked()) { $('#panel').classList.remove('tall'); return openBranch(id); } closePanel(); setTimeout(() => openBranch(id), 220); }, signin: () => { closePanel(); setTimeout(signIn, 220); }, sharelink: () => sharePerson(id), print: () => printDialog(id),
      claim: () => claimPerson(id), link: () => linkAccount(id), delete: () => deletePerson(id),
      help: () => offerHelp(id), actlog: () => showPersonActivity(id), report: () => shareNews(id), photo: () => pickPhoto(id), rmphoto: () => removePhoto(id), profile: () => editProfile(id), elder: () => recommendElder(id),
      makeelder: () => approveElder(id).catch(e => toast(friendlyError(e), true)),
@@ -3161,12 +3218,22 @@ function savePsync(full) {
   let st = {}; try { st = JSON.parse(localStorage.getItem(PSYNC_KEY) || '{}'); } catch {}
   try { localStorage.setItem(PSYNC_KEY, JSON.stringify({ full: full ? Date.now() : (st.full || 0), count: pdocs.size })); } catch {}
 }
+// "removed" only means the record left the list of recent changes. Firestore reports it for a moment on every save, between
+// "saved here" and "confirmed by the server", so the person stays. If they do not come back, look the record up once.
+const leaving = new Map();
+function leftWindow(ref) {
+  clearTimeout(leaving.get(ref.id));
+  leaving.set(ref.id, setTimeout(async () => {
+    try { const d = await getDoc(ref); if (d.exists()) pdocs.set(ref.id, d.data()); else pdocs.delete(ref.id); applyPersons(); savePsync(false); }
+    catch (e) { console.warn('person check', e.code || e); }   // offline: keep what we have
+  }, 1500));
+}
 function listenPersonChanges() {
   let since = 0; for (const d of pdocs.values()) since = Math.max(since, tsMs(d.updatedAt), tsMs(d.createdAt));
   if (psyncUnsub) psyncUnsub();
   psyncUnsub = onSnapshot(query(collection(db, 'persons'), where('updatedAt', '>', Timestamp.fromMillis(Math.max(0, since - 10 * 60000)))), snap => {
     let changed = false;
-    snap.docChanges().forEach(c => { changed = true; if (c.type === 'removed') pdocs.delete(c.doc.id); else pdocs.set(c.doc.id, c.doc.data({ serverTimestamps: 'estimate' })); });
+    snap.docChanges().forEach(c => { if (c.type === 'removed') { leftWindow(c.doc.ref); return; } changed = true; clearTimeout(leaving.get(c.doc.id)); pdocs.set(c.doc.id, c.doc.data({ serverTimestamps: 'estimate' })); });
     if (changed || S.firstRender) { applyPersons(); savePsync(false); }
   }, e => console.warn('persons changes', e.code || e));
 }

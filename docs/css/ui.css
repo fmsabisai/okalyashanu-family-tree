@@ -6,7 +6,7 @@
   --shape: 20px; --shape-h: 12px; --tile: 18px; --tile-h: 26px; --chip: 13px; --chip-h: 50%;
   --hero: var(--ink); --hero-ink: #fff; --hero-sub: rgba(255,255,255,.82); --hero-btn: rgba(255,255,255,.14); --hero-line: rgba(255,255,255,.28); --hero-on: var(--ink); --edge: var(--band, var(--gold)); }
 
-@media (pointer: coarse) { html:has(dialog[open]) { overflow: hidden; } }
+@media (pointer: coarse) { html:has(dialog[open]:not(.docked)) { overflow: hidden; } }
 :where(.btn, .nav-btn, .t-btn, .z-btn, .tbtn, .toggle, .kpi, .qa, .kid, .tabs button, .seg button, .user-chip, .menu button) { position: relative; }
 .rip { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; z-index: 1; }
 .rip i { position: absolute; border-radius: 50%; background: currentColor; opacity: .2; animation: rip .62s var(--ease) both; }
@@ -41,7 +41,7 @@
 .tabs button[aria-pressed=true], .seg button[aria-pressed=true] { border-radius: 13px; color: var(--accent); }
 .field input:not([type=checkbox]):not([type=radio]), .field textarea, .field select, .filter-row select, .filter-row input[type=search] { border-radius: 12px; border-color: #b9b5ad; min-height: 46px; transition: border-color .15s, box-shadow .15s; }
 .field input:not([type=checkbox]):not([type=radio]):focus, .field textarea:focus, .field select:focus, .filter-row select:focus, .filter-row input[type=search]:focus { border-color: var(--accent); outline: 0; box-shadow: 0 0 0 3px var(--accent-soft), inset 0 0 0 1px var(--accent); }
-.view:not([hidden]) { animation: view-in .35s var(--ease) both; }
+.view:not([hidden]) { animation: view-in .35s var(--ease) backwards; }
 @keyframes view-in { from { opacity: 0; transform: translateY(10px); } }
 
 /* ---- overview: shortcuts, tidy tiles ---- */
@@ -236,6 +236,50 @@ html.hc .mact-ic, html.hc .qa .mact-ic, html.hc .mround .mact-ic, html.hc .mact:
 html.hc .mfab, html.hc .ptabs button[aria-pressed=true], html.hc .m-x:hover { background: #ffd400; color: #000; } html.hc .mround:hover { background: #222; color: #fff; } html.hc .nav-btn[aria-current=page] .ico { background: #ffd400; color: #000; }
 html.hc .btn:hover { background: #222 !important; color: #fff; } html.hc .btn.primary:hover { background: #ffd400 !important; color: #000 !important; } html.hc .tabs button[aria-pressed=true], html.hc .seg button[aria-pressed=true] { background: #ffd400; color: #000; }
 html.hc .pc .descent button:hover, html.hc .pc .kid:hover { background: #222; color: #ffd400; } html.hc .pc .icon-act { color: #fff; } html.hc .pc .icon-act:hover { color: #000; }
+
+/* ---- split screen: the tree stays in view beside the person (computers, sideways phones) or above them (upright phones) ---- */
+.tree-wrap { --dock: clamp(min(320px, 50%), 36%, 430px); }
+:root { --sheet: clamp(240px, 47svh, 460px); }
+dialog.panel.docked { margin: 0; max-width: none; max-height: none; }
+dialog.panel.docked.side { position: absolute; inset: 0 0 0 auto; width: var(--dock); height: 100%; z-index: 6; border-radius: 0; border-left: 1px solid var(--line); box-shadow: -12px 0 32px rgba(0,0,0,.18); }
+dialog.panel.docked.side[open] { animation: dock-in .34s var(--ease) both; } dialog.panel.docked.side.closing { animation: dock-out .2s ease-in both; }
+dialog.panel.docked.sheet { position: fixed; inset: auto 0 0 0; width: 100%; height: var(--sheet); z-index: 190; border-radius: 26px 26px 0 0; box-shadow: 0 -10px 34px rgba(0,0,0,.3); transition: height .32s var(--ease); }
+dialog.panel.docked.sheet.tall { height: calc(100svh - 44px - var(--sat, 0px)); }
+dialog.panel.docked.sheet[open] { animation: sheet-in .34s var(--ease) both; } dialog.panel.docked.sheet.closing { animation: sheet-out .22s ease-in both; }
+@keyframes dock-in { from { transform: translateX(100%); } } @keyframes dock-out { to { transform: translateX(100%); } }
+.docked #panel-body { flex: 1; }
+.tree-wrap.split-side { max-height: var(--vis); } .tree-wrap.split-side #tree { width: calc(100% - var(--dock)); }
+.tree-wrap.split-sheet { height: var(--vis); min-height: 0; margin-bottom: var(--sheet); }
+body.tree-full .tree-wrap.split-sheet { margin: 0; bottom: var(--sheet); } body.tree-full .tree-wrap.split-side { max-height: none; }
+.split-side .tree-tools { max-width: calc(100% - var(--dock) - 72px); } .split-side .zoom-ctrls { right: calc(10px + var(--dock)); }
+.tree-wrap.split-side .t-btn span { display: none; } .tree-wrap.split-side .t-btn { width: 42px; height: 42px; padding: 0; justify-content: center; }
+body.tree-full .split-side .tree-tools, body.tree-full .split-side .zoom-ctrls, body.tree-full .split-side #tree-full { right: calc(12px + var(--dock)); }
+body.tree-full .split-sheet .tree-tools { flex-direction: row; right: auto; bottom: auto; left: calc(12px + var(--sal, 0px)); top: calc(72px + var(--sat, 0px)); }
+.split-side .legend, .split-sheet .legend { display: none; }
+@media (max-height: 500px) and (orientation: landscape) { body.split .appbar { position: static; } body.split .mainnav { visibility: hidden; } .tree-wrap.split-side { height: var(--vis); } }
+
+/* the person's window when it is narrow because it shares the screen */
+.docked .ph { padding: 20px 62px 16px 18px; gap: 14px; } .docked.sheet .ph { padding-top: 24px; } .docked.has-back .ph { padding-left: 18px; } .docked.has-back .ph-av { margin-left: 46px; }
+.docked .ph-art { opacity: .3; }
+.docked .ph-av { width: 64px; height: 64px; font-size: 1.3rem; box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--gold), 0 8px 18px rgba(0,0,0,.3); }
+.docked .ph h2 { font-size: 1.28rem; padding-right: 0; } .docked .ph-meta { font-size: .86rem; margin: 4px 0 7px; }
+.docked #panel-close { top: 14px; right: 12px; } .docked .p-back { top: 14px; left: 12px; }
+.docked .ph-dock { gap: 8px; margin-right: -44px; } .docked .mfab { flex: 1 1 100%; justify-content: center; }
+.docked .mround { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 4px; justify-content: center; text-align: center; padding: 7px 4px; font-size: .76rem; line-height: 1.15; border-radius: 16px; height: auto; }
+.docked .ptabs { position: sticky; top: 0; z-index: 3; display: flex; gap: 4px; padding: 9px 62px 9px 16px; background: var(--surface); border-bottom: 1px solid var(--line); } .docked.has-back .ptabs { padding-left: 62px; }
+.docked .ptabs button { flex: 1; min-height: 44px; border-radius: 22px; font-weight: 700; color: var(--muted); background: var(--soft); transition: border-radius .35s var(--spring), background-color .2s, color .2s; }
+.docked .ptabs button[aria-pressed=true] { background: var(--fill); color: var(--on-fill); border-radius: 14px; }
+.docked .pc { grid-template-columns: 1fr; padding: 4px 16px calc(20px + var(--sab, 0px)); }
+.docked[data-tab=info] .pc-acts, .docked[data-tab=acts] .pc-info { display: none; } .docked .pc.solo .pc-info { display: block; }
+button.panel-grip { padding: 0; border: 0; } .docked.side .panel-grip { display: none; }
+.docked.sheet .panel-grip { display: block; position: absolute; z-index: 6; left: 50%; top: 0; width: 88px; height: 24px; margin-left: -44px; background: none; border-radius: 12px; }
+.docked.sheet .panel-grip::before { content: ''; position: absolute; left: 50%; top: 8px; width: 46px; height: 5px; margin-left: -23px; border-radius: 3px; background: rgba(255,255,255,.8); }
+.docked .panel-grip:focus-visible { outline: 3px solid #fff; outline-offset: -3px; }
+html.hc dialog.panel.docked { border: 2px solid #fff; } html.hc .docked .ptabs button[aria-pressed=true] { background: #ffd400; color: #000; }
+/* sharing the screen: one short row of tree buttons, so none of them covers a relative */
+.split-side .zoom-ctrls, .split-sheet .zoom-ctrls { grid-auto-flow: column; }
+.split-sheet #expand-all, .split-sheet #one-branch { display: none; }
+@media (max-width: 760px) and (orientation: landscape) { .split-side #expand-all, .split-side #one-branch, .split-side #zoom-in, .split-side #zoom-out { display: none; } }
 
 /* ===== Okalyashanu: everything is a millet leaf, and an ear of millet grows out of the button you point at ===== */
 :root { --fill: var(--accent); --fill-h: #124a2f; --shape: 18px 5px 18px 5px; --shape-h: 5px 18px 5px 18px; --tile: 24px 7px 24px 7px; --tile-h: 7px 24px 7px 24px; --chip: 18px 5px 18px 5px; --chip-h: 5px 18px 5px 18px;

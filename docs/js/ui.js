@@ -20,22 +20,27 @@ function outside(dlg, close) {
   dlg.addEventListener('pointerdown', e => { down = out(e); });
   dlg.addEventListener('click', e => { if (down && out(e) && performance.now() - since > 350) close(); down = false; });
 }
-/* phones: pull the sheet down to close it; it follows the finger */
-function swipe(dlg, scroller, close) {
+/* phones: pull the sheet down to close it; it follows the finger. A half-height sheet beside the tree can also be pulled up */
+function swipe(dlg, scroller, close, grow) {
+  const half = () => grow && dlg.classList.contains('sheet') && !dlg.classList.contains('tall');
   let y0 = null, x0 = 0, dy = 0, t0 = 0, on = false;
   const reset = () => { dlg.style.transform = ''; dlg.style.transition = ''; y0 = null; dy = 0; on = false; };
-  dlg.addEventListener('touchstart', e => { reset(); if (innerWidth > 700 || e.touches.length > 1 || scroller().scrollTop > 0 || e.target.closest('input,textarea,select')) return; y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; t0 = performance.now(); }, { passive: true });
+  dlg.addEventListener('touchstart', e => { reset(); if ((innerWidth > 700 && !dlg.classList.contains('sheet')) || dlg.classList.contains('side') || e.touches.length > 1 || scroller().scrollTop > 0 || e.target.closest('input,textarea,select')) return; y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; t0 = performance.now(); }, { passive: true });
   dlg.addEventListener('touchmove', e => {
     if (y0 === null) return; dy = e.touches[0].clientY - y0;
+    if (half() && dy < 0) { if (dy < -8 && Math.abs(e.touches[0].clientX - x0) < -dy && e.cancelable) e.preventDefault(); return; }
     if (!on) { if (dy < 8 || Math.abs(e.touches[0].clientX - x0) > dy) { if (dy < -4 || Math.abs(e.touches[0].clientX - x0) > 12) y0 = null; return; } on = true; }
     if (e.cancelable) e.preventDefault(); dlg.style.transition = 'none'; dlg.style.transform = `translateY(${Math.max(0, dy)}px)`;
   }, { passive: false });
-  const end = () => { if (y0 === null) return; const go = on && (dy > 120 || (dy > 40 && dy / (performance.now() - t0) > .6)); if (go) { close(); y0 = null; on = false; } else { dlg.style.transition = 'transform .25s cubic-bezier(.2,.9,.3,1)'; dlg.style.transform = ''; y0 = null; on = false; } };
+  const end = () => { if (y0 === null) return; if (half() && dy < -36) { reset(); grow(true); return; } const go = on && (dy > 120 || (dy > 40 && dy / (performance.now() - t0) > .6)); if (go && dlg.classList.contains('tall')) { reset(); grow(false); } else if (go) { close(); y0 = null; on = false; } else { dlg.style.transition = 'transform .25s cubic-bezier(.2,.9,.3,1)'; dlg.style.transform = ''; y0 = null; on = false; } };
   dlg.addEventListener('touchend', end); dlg.addEventListener('touchcancel', reset); dlg.addEventListener('close', reset);
 }
 const panel = $('#panel'), dialog = $('#dialog'), form = $('#dialog-form');
 const closePerson = () => $('#panel-close').click();
-outside(panel, closePerson); swipe(panel, () => $('#panel-body'), closePerson);
+outside(panel, closePerson); const tall = on => { panel.classList.toggle('tall', on); const g = $('#panel-grip'); g.setAttribute('aria-expanded', String(on)); g.setAttribute('aria-label', on ? 'Show less, and more of the tree' : 'Show more of this person'); };
+swipe(panel, () => $('#panel-body'), closePerson, tall);
+$('#panel-grip').onclick = () => { if (panel.classList.contains('sheet')) tall(!panel.classList.contains('tall')); };
+panel.addEventListener('close', () => tall(false));
 
 /* forms: the same, but never throw away something already typed */
 let dirty = false;
